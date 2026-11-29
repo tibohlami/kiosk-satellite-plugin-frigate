@@ -855,7 +855,7 @@ public final class FrigatePlugin implements KioskPlugin {
         final long generation = ++explorerOverlayGeneration;
 
         OverlaySpec spec = OverlaySpec.fullScreen()
-                .layer(OverlaySpec.LAYER_TOP)
+                .layer(OverlaySpec.LAYER_VIEWS)
                 .touchable(true);
 
         host.showOverlay(OVERLAY_EXPLORER, spec, new OverlayFactory() {
