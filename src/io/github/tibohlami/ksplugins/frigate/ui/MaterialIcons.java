@@ -59,6 +59,7 @@ public final class MaterialIcons {
     public static final String FORWARD_10 = "mdi:fast-forward-10";
     public static final String REPEAT = "mdi:repeat";
     public static final String CAMERA = "mdi:cctv";
+    public static final String BIRDSEYE = "mdi:view-grid";
     public static final String MOVIE = "mdi:movie-open";
     public static final String LIVE = "mdi:record-circle";
     public static final String CALENDAR = "mdi:calendar-clock";
@@ -92,6 +93,7 @@ public final class MaterialIcons {
         SVG_PATHS.put(FORWARD_10, "M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8zm-1.1 11h-.85v-3.26l-1.01.31v-.67l1.78-.59h.08V16zm4.29-1.73c0 .35-.07.65-.2.89-.13.25-.32.43-.56.56-.24.13-.53.19-.86.19s-.62-.06-.86-.19c-.24-.13-.43-.32-.56-.56-.13-.24-.2-.54-.2-.89v-1.12c0-.35.07-.65.2-.89.13-.25.32-.43.56-.56.24-.13.53-.19.86-.19s.62.06.86.19c.24.13.43.32.56.56.13.24.2.54.2.89v1.12zm-.86-1.34c0-.28-.05-.48-.14-.62-.09-.13-.23-.2-.42-.2s-.33.07-.42.2c-.09.13-.14.34-.14.62v1.55c0 .28.05.49.14.62.09.14.23.2.42.2s.33-.07.42-.2c.09-.14.14-.34.14-.62v-1.55z");
         SVG_PATHS.put(REPEAT, "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z");
         SVG_PATHS.put(CAMERA, "M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z");
+        SVG_PATHS.put(BIRDSEYE, "M3 11h8V3H3v8zm2-6h4v4H5V5zm8-2v8h8V3h-8zm6 6h-4V5h4v4zM3 21h8v-8H3v8zm2-6h4v4H5v-4zm8-2v8h8v-8h-8zm6 6h-4v-4h4v4z");
         SVG_PATHS.put(MOVIE, "M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z");
         SVG_PATHS.put(LIVE, "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4z");
         SVG_PATHS.put(CALENDAR, "M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z");

@@ -26,6 +26,7 @@ public class FrigateConfig {
     public static final String KEY_SHOW_STREAM_MODE_PILL = "showStreamModePill";
     public static final String KEY_SHOW_LATEST_EVENTS = "showLatestEvents";
     public static final String KEY_LATEST_EVENTS_SEVERITY = "latestEventsSeverity";
+    public static final String KEY_SHOW_BIRDSEYE_IN_GRID = "showBirdseyeInGrid";
     public static final String KEY_PREVIEW_CLIPS_ON_SELECTION = "previewClipsOnSelection";
     public static final String KEY_HIGHLIGHT_ONGOING_EVENTS = "highlightOngoingEvents";
     public static final String KEY_SHOW_OBJECT_BOXES_BY_DEFAULT = "showObjectBoxesByDefault";
@@ -48,6 +49,7 @@ public class FrigateConfig {
     public static final float DEFAULT_UI_SCALE = 1.0f;
     public static final boolean DEFAULT_SHOW_STREAM_MODE_PILL = true;
     public static final boolean DEFAULT_SHOW_LATEST_EVENTS = true;
+    public static final boolean DEFAULT_SHOW_BIRDSEYE_IN_GRID = false;
     public static final boolean DEFAULT_PREVIEW_CLIPS_ON_SELECTION = true;
     public static final boolean DEFAULT_HIGHLIGHT_ONGOING_EVENTS = true;
     public static final boolean DEFAULT_SHOW_OBJECT_BOXES_BY_DEFAULT = false;
@@ -189,6 +191,10 @@ public class FrigateConfig {
 
     public synchronized boolean isShowLatestEvents() {
         return getBooleanSetting(KEY_SHOW_LATEST_EVENTS, DEFAULT_SHOW_LATEST_EVENTS);
+    }
+
+    public synchronized boolean isShowBirdseyeInGrid() {
+        return getBooleanSetting(KEY_SHOW_BIRDSEYE_IN_GRID, DEFAULT_SHOW_BIRDSEYE_IN_GRID);
     }
 
     /** Severity shown in the main screen's Latest Events strip: {@code "alerts"} or {@code "all"}. */

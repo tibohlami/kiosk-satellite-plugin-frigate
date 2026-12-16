@@ -23,6 +23,7 @@ import androidx.media3.common.C;
 import me.jxl.kiosk.plugins.KsTheme;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.config.FrigateConfig;
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateEvent;
 import io.github.tibohlami.ksplugins.frigate.model.PreviewSegment;
 import io.github.tibohlami.ksplugins.frigate.model.PtzInfo;
@@ -92,6 +93,7 @@ public class FrigatePlayerOverlay {
     private ProgressBar progressBar;
     private TextView errorText;
     private TextView liveBadge;
+    private TextView birdseyeModeBadge;
     private TextView transportModeBadge;
     private TextView liveFpsBadge;
     private String lastTransportLabel;
@@ -154,6 +156,8 @@ public class FrigatePlayerOverlay {
     private int eventTotalDurationMs = 0;
 
     private String currentCamera;
+    private final boolean isBirdseyeMode;
+    private BirdseyeInfo birdseyeInfo;
     private long timelineStartEpoch;
     private long timelineDurationSeconds = 300; // 5 minute blocks for smooth playback
 
@@ -172,9 +176,12 @@ public class FrigatePlayerOverlay {
             this.imageLoader.setAuthToken(config.getAuthToken());
         }
         this.currentCamera = event != null ? event.getCamera() : config.getDefaultCamera();
-        this.isLiveStreamMode = (event == null || event.getId() == null || event.getId().trim().isEmpty());
-        this.showObjectBoxes = config != null && config.isShowObjectBoxesByDefault();
-        this.isMuted = config != null && config.isMuteAudioByDefault();
+        this.isBirdseyeMode = BirdseyeInfo.isBirdseyeCamera(this.currentCamera);
+        this.birdseyeInfo = (apiClient != null) ? apiClient.getCachedBirdseyeInfo() : BirdseyeInfo.DISABLED;
+        this.isLiveStreamMode = this.isBirdseyeMode
+                || (event == null || event.getId() == null || event.getId().trim().isEmpty());
+        this.showObjectBoxes = !this.isBirdseyeMode && config != null && config.isShowObjectBoxesByDefault();
+        this.isMuted = this.isBirdseyeMode || (config != null && config.isMuteAudioByDefault());
         this.calendarModal = new FrigateCalendarModal(context, theme, config, dayKeyFmt);
 
         this.objectDetectorController = new FrigatePlayerObjectDetectorController(
@@ -308,13 +315,14 @@ public class FrigatePlayerOverlay {
                         if (fallbackImageView != null) fallbackImageView.setVisibility(View.GONE);
                         if (progressBar != null) progressBar.setVisibility(View.GONE);
                         if (errorText != null) errorText.setVisibility(View.GONE);
+                        boolean effectiveAudio = hasAudio && !isBirdseyeMode;
                         if (muteBtn != null) {
-                            muteBtn.setVisibility(hasAudio ? View.VISIBLE : View.GONE);
+                            muteBtn.setVisibility(effectiveAudio ? View.VISIBLE : View.GONE);
                             updateMuteButtonStyle();
                         }
-                        updateTransportModeBadge(hasAudio ? "MSE • AUDIO" : "MSE", "#6EE7B7", "#0F2922", "#10B981");
+                        updateTransportModeBadge(effectiveAudio ? "MSE • AUDIO" : "MSE", "#6EE7B7", "#0F2922", "#10B981");
                         if (host != null) {
-                            host.log("Frigate: Live MSE playing (audio=" + hasAudio + ")");
+                            host.log("Frigate: Live MSE playing (audio=" + effectiveAudio + ")");
                         }
                     }
 
@@ -326,7 +334,7 @@ public class FrigatePlayerOverlay {
                     @Override
                     public void onWebAutoMuted(int sessionId) {
                         isMuted = true;
-                        if (muteBtn != null) {
+                        if (muteBtn != null && !isBirdseyeMode) {
                             muteBtn.setVisibility(View.VISIBLE);
                             updateMuteButtonStyle();
                         }
@@ -334,11 +342,56 @@ public class FrigatePlayerOverlay {
 
                     @Override
                     public void onMseFallback(int sessionId, String reason) {
+                        if (isBirdseyeMode) {
+                            if (host != null) {
+                                host.log("Frigate: Birdseye MSE unavailable (" + reason + "), falling back to JSMpeg");
+                            }
+                            stopLiveWebView();
+                            startLiveJsmpegWebView(sessionId);
+                            return;
+                        }
                         if (host != null) {
                             host.log("Frigate: MSE unavailable (" + reason + "), falling back to native MJPEG");
                         }
                         stopLiveWebView();
                         startNativeMjpegStream(sessionId);
+                    }
+
+                    @Override
+                    public void onLiveJsmpegStarting() {
+                        updateTransportModeBadge("JSMPEG...", "#94A3B8", "#161D2B", "#334155");
+                    }
+
+                    @Override
+                    public void onJsmpegPlaying(int sessionId) {
+                        isLiveMseActive = true;
+                        hideScrubPreview();
+                        if (fallbackImageView != null) fallbackImageView.setVisibility(View.GONE);
+                        if (progressBar != null) progressBar.setVisibility(View.GONE);
+                        if (errorText != null) errorText.setVisibility(View.GONE);
+                        if (muteBtn != null) {
+                            muteBtn.setVisibility(View.GONE);
+                        }
+                        updateTransportModeBadge("JSMPEG", "#C4B5FD", "#1E1633", "#8B5CF6");
+                        if (host != null) {
+                            host.log("Frigate: Live JSMpeg playing for stream: " + currentCamera);
+                        }
+                    }
+
+                    @Override
+                    public void onJsmpegFps(int sessionId, int fps) {
+                        updateLiveFpsBadge(fps);
+                    }
+
+                    @Override
+                    public void onJsmpegError(int sessionId, String reason) {
+                        isLiveMseActive = false;
+                        if (fallbackImageView != null) fallbackImageView.setVisibility(View.GONE);
+                        if (progressBar != null) progressBar.setVisibility(View.GONE);
+                        if (errorText != null) {
+                            errorText.setText(tr("player_error_live_interrupted", reason));
+                            errorText.setVisibility(View.VISIBLE);
+                        }
                     }
 
                     @Override
@@ -817,18 +870,22 @@ public class FrigatePlayerOverlay {
         mainRow.addView(buildVideoFrame(), new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
 
-        LinearLayout.LayoutParams rulerPanelLp = new LinearLayout.LayoutParams(
-                s(84), LinearLayout.LayoutParams.MATCH_PARENT);
-        rulerPanelLp.leftMargin = s(8);
-        mainRow.addView(buildVerticalTimelinePanel(), rulerPanelLp);
+        if (!isBirdseyeMode) {
+            LinearLayout.LayoutParams rulerPanelLp = new LinearLayout.LayoutParams(
+                    s(84), LinearLayout.LayoutParams.MATCH_PARENT);
+            rulerPanelLp.leftMargin = s(8);
+            mainRow.addView(buildVerticalTimelinePanel(), rulerPanelLp);
+        }
         card.addView(mainRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         // Add modal card into root layout
         root.addView(card, cardLp);
 
-        // Load 24h recordings motion waveform for vertical timeline
-        timelineController.loadTimelineRecordings();
+        // Load 24h recordings motion waveform for vertical timeline (physical cameras only)
+        if (!isBirdseyeMode) {
+            timelineController.loadTimelineRecordings();
+        }
 
         // Start playback in appropriate mode
         if (isLiveStreamMode) {
@@ -851,7 +908,9 @@ public class FrigatePlayerOverlay {
             modalCard.setBackground(cardBg);
         }
         if (camBadge != null) {
-            MaterialIcons.setIconOnTextView(camBadge, MaterialIcons.CAMERA, FrigateTheme.onSurface(theme), s(18), s(8), theme);
+            MaterialIcons.setIconOnTextView(camBadge,
+                    isBirdseyeMode ? MaterialIcons.BIRDSEYE : MaterialIcons.CAMERA,
+                    FrigateTheme.onSurface(theme), s(18), s(8), theme);
             GradientDrawable cbBg = new GradientDrawable();
             cbBg.setColor(FrigateTheme.surfaceContainerHigh(theme));
             cbBg.setCornerRadius(s(FrigateTheme.radiusControl(theme)));
@@ -860,6 +919,7 @@ public class FrigatePlayerOverlay {
             camBadge.setTextColor(FrigateTheme.onSurface(theme));
             camBadge.setTypeface(FrigateTheme.typeface(theme, 600));
         }
+        updateBirdseyeModeBadgeStyle();
         if (playerCloseBtn != null) {
             int closeErr = FrigateTheme.error(theme);
             MaterialIcons.setIconOnTextView(playerCloseBtn, MaterialIcons.CLOSE, closeErr, s(16), s(6), theme);
@@ -957,13 +1017,17 @@ public class FrigatePlayerOverlay {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, s(14));
 
-        // Camera Name Badge with Material Camera icon
+        // Camera Name Badge with Material Camera (or Birdseye) icon
         camBadge = new TextView(context);
-        String camName = (currentCamera != null && !currentCamera.isEmpty())
-                ? currentCamera.substring(0, 1).toUpperCase(Locale.ROOT) + currentCamera.substring(1)
-                : tr("common_camera_fallback");
+        String camName = isBirdseyeMode
+                ? tr("birdseye_title")
+                : ((currentCamera != null && !currentCamera.isEmpty())
+                        ? currentCamera.substring(0, 1).toUpperCase(Locale.ROOT) + currentCamera.substring(1)
+                        : tr("common_camera_fallback"));
         camBadge.setText(camName);
-        MaterialIcons.setIconOnTextView(camBadge, MaterialIcons.CAMERA, FrigateTheme.onSurface(theme), s(18), s(8), theme);
+        MaterialIcons.setIconOnTextView(camBadge,
+                isBirdseyeMode ? MaterialIcons.BIRDSEYE : MaterialIcons.CAMERA,
+                FrigateTheme.onSurface(theme), s(18), s(8), theme);
         GradientDrawable cbBg = new GradientDrawable();
         cbBg.setColor(FrigateTheme.surfaceContainerHigh(theme));
         cbBg.setCornerRadius(s(FrigateTheme.radiusControl(theme)));
@@ -998,6 +1062,21 @@ public class FrigatePlayerOverlay {
         lbLp.leftMargin = s(10);
         liveBadge.setVisibility(isLiveStreamMode ? View.VISIBLE : View.GONE);
         header.addView(liveBadge, lbLp);
+
+        if (isBirdseyeMode) {
+            birdseyeModeBadge = new TextView(context);
+            birdseyeModeBadge.setTextSize(sp(11));
+            birdseyeModeBadge.setSingleLine(true);
+            birdseyeModeBadge.setIncludeFontPadding(false);
+            birdseyeModeBadge.setGravity(Gravity.CENTER);
+            birdseyeModeBadge.setPadding(s(10), s(6), s(10), s(6));
+            LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            bmLp.gravity = Gravity.CENTER_VERTICAL;
+            bmLp.leftMargin = s(8);
+            header.addView(birdseyeModeBadge, bmLp);
+            updateBirdseyeModeBadgeStyle();
+        }
 
         // Optional transport mode badge (HLS / MP4 / MSE / MJPEG)
         transportModeBadge = new TextView(context);
@@ -1105,7 +1184,9 @@ public class FrigatePlayerOverlay {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         ptzLp.rightMargin = s(8);
         header.addView(ptzBtn, ptzLp);
-        fetchCameraPtzInfo();
+        if (!isBirdseyeMode) {
+            fetchCameraPtzInfo();
+        }
 
         // Close Button with Material Close icon
         playerCloseBtn = new TextView(context);
@@ -1447,6 +1528,9 @@ public class FrigatePlayerOverlay {
             seekDelta(-10);
             showVideoOverlayControls(true);
         });
+        if (isBirdseyeMode) {
+            rewindBtn.setVisibility(View.GONE);
+        }
         bar.addView(rewindBtn);
 
         // Play / Pause Toggle Button (circular accent center button)
@@ -1488,6 +1572,9 @@ public class FrigatePlayerOverlay {
             seekDelta(10);
             showVideoOverlayControls(true);
         });
+        if (isBirdseyeMode) {
+            forwardBtn.setVisibility(View.GONE);
+        }
         bar.addView(forwardBtn);
 
         // Loop Toggle Button with Material Repeat vector icon (shown in Recorded Event mode)
@@ -2584,7 +2671,11 @@ public class FrigatePlayerOverlay {
         if (liveImageView != null) {
             liveImageView.setVisibility(View.GONE);
         }
-        showLiveSnapshotPlaceholder();
+        if (!isBirdseyeMode) {
+            showLiveSnapshotPlaceholder();
+        } else if (fallbackImageView != null) {
+            fallbackImageView.setVisibility(View.GONE);
+        }
         if (errorText != null) {
             errorText.setVisibility(View.GONE);
         }
@@ -2595,7 +2686,9 @@ public class FrigatePlayerOverlay {
             liveBadge.setVisibility(View.VISIBLE);
         }
         updateObjectBadgesFromEvents(Collections.emptyList());
-        startLiveObjectPoller();
+        if (!isBirdseyeMode) {
+            startLiveObjectPoller();
+        }
         updateLoopButtonVisibility();
         updateBboxButtonVisibility();
         updateSeekBarVisibility();
@@ -2622,23 +2715,108 @@ public class FrigatePlayerOverlay {
             timelineRuler.setCursorEpoch(liveNow, true);
             updateTimelineDateHeader(liveNow);
         }
-        timelineController.resetLiveTailTimer();
-        startProgressUpdater();
+        if (!isBirdseyeMode) {
+            timelineController.resetLiveTailTimer();
+            startProgressUpdater();
+        }
         updatePlayPauseIcon();
 
         if (config != null && config.hasCredentials() && config.getAuthToken().isEmpty()) {
             apiClient.ensureAuthenticatedAsync(() -> progressHandler.post(() -> {
                 if (!isClosed && isLiveStreamMode && sessionId == streamSessionId) {
-                    startLiveMseWebView(sessionId);
+                    launchLiveWebTransport(sessionId);
                 }
             }));
         } else {
+            launchLiveWebTransport(sessionId);
+        }
+    }
+
+    private void launchLiveWebTransport(int sessionId) {
+        if (!isBirdseyeMode) {
             startLiveMseWebView(sessionId);
+            return;
+        }
+        if (apiClient != null && !apiClient.hasFetchedBirdseyeInfo()) {
+            apiClient.fetchBirdseyeInfo(new FrigateApiClient.Callback<BirdseyeInfo>() {
+                @Override
+                public void onSuccess(BirdseyeInfo info) {
+                    progressHandler.post(() -> {
+                        if (isClosed || !isLiveStreamMode || sessionId != streamSessionId) return;
+                        birdseyeInfo = (info != null) ? info : BirdseyeInfo.DISABLED;
+                        updateBirdseyeModeBadgeStyle();
+                        startBirdseyeTransport(sessionId);
+                    });
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    progressHandler.post(() -> {
+                        if (isClosed || !isLiveStreamMode || sessionId != streamSessionId) return;
+                        // Fallback directly to JSMpeg if /api/config could not be read
+                        startLiveJsmpegWebView(sessionId);
+                    });
+                }
+            });
+            return;
+        }
+        if (apiClient != null) {
+            birdseyeInfo = apiClient.getCachedBirdseyeInfo();
+            updateBirdseyeModeBadgeStyle();
+        }
+        startBirdseyeTransport(sessionId);
+    }
+
+    private void startBirdseyeTransport(int sessionId) {
+        if (birdseyeInfo != null && !birdseyeInfo.isEnabled()) {
+            isLiveMseActive = false;
+            if (progressBar != null) progressBar.setVisibility(View.GONE);
+            if (errorText != null) {
+                errorText.setText(tr("birdseye_disabled_error"));
+                errorText.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (birdseyeInfo != null && birdseyeInfo.isRestream()) {
+            showLiveSnapshotPlaceholder();
+            startLiveMseWebView(sessionId);
+        } else {
+            startLiveJsmpegWebView(sessionId);
         }
     }
 
     private void startLiveMseWebView(int sessionId) {
         webStreamController.startLiveMse(currentCamera, sessionId, isMuted);
+    }
+
+    private void startLiveJsmpegWebView(int sessionId) {
+        webStreamController.startLiveJsmpeg(currentCamera, sessionId);
+    }
+
+    private void updateBirdseyeModeBadgeStyle() {
+        if (birdseyeModeBadge == null) return;
+        if (birdseyeInfo == null || !birdseyeInfo.isEnabled()) {
+            birdseyeModeBadge.setVisibility(View.GONE);
+            return;
+        }
+        String modeKey = birdseyeInfo.getMode();
+        String modeLabel;
+        if ("continuous".equals(modeKey)) {
+            modeLabel = tr("birdseye_mode_continuous");
+        } else if ("motion".equals(modeKey)) {
+            modeLabel = tr("birdseye_mode_motion");
+        } else {
+            modeLabel = tr("birdseye_mode_objects");
+        }
+        birdseyeModeBadge.setText(modeLabel);
+        birdseyeModeBadge.setTextColor(FrigateTheme.onSurfaceVariant(theme));
+        birdseyeModeBadge.setTypeface(FrigateTheme.typeface(theme, 600));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(FrigateTheme.surfaceContainerHigh(theme));
+        bg.setCornerRadius(s(FrigateTheme.radiusControl(theme)));
+        bg.setStroke(s(1), FrigateTheme.outlineVariant(theme));
+        birdseyeModeBadge.setBackground(bg);
+        birdseyeModeBadge.setVisibility(View.VISIBLE);
     }
 
     private void showLiveSnapshotPlaceholder() {

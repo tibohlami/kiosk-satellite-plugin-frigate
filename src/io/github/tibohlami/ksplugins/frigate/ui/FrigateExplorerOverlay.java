@@ -22,6 +22,7 @@ import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateEventsWsClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateHttpHelper;
 import io.github.tibohlami.ksplugins.frigate.config.FrigateConfig;
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateCamera;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateEvent;
 import org.json.JSONObject;
@@ -72,6 +73,7 @@ public class FrigateExplorerOverlay {
     private LinearLayout mainPane;
     private LinearLayout homeTabBtn;
     private LinearLayout eventsTabBtn;
+    private LinearLayout birdseyeTabBtn;
     private ScrollView homeScrollView;
     private View eventsBrowserRoot;
     private FrigateEventsBrowserView eventsBrowser;
@@ -99,10 +101,13 @@ public class FrigateExplorerOverlay {
     private final Map<String, String> recentSeverityMap = new HashMap<>();
     private String selectedRecentEventId = null;
     private int currentCameraCardHeight = 0;
+    private BirdseyeInfo birdseyeInfo = BirdseyeInfo.DISABLED;
+    private boolean birdseyeCardRendered = false;
     private final List<FrigateCamera> discoveredCameras = new ArrayList<>();
     private final List<FrigateEvent> loadedEvents = new ArrayList<>();
     private final Map<String, ImageView> cameraPreviewMap = new LinkedHashMap<>();
     private static final long ACTIVE_SNAPSHOT_INTERVAL_MS = 450L;
+    private static final long BIRDSEYE_ACTIVE_SNAPSHOT_INTERVAL_MS = 1000L;
     private static final long IDLE_SNAPSHOT_INTERVAL_MS = 3000L;
     private static final long ADAPTIVE_TICK_MS = 450L;
     private static final long ONGOING_RECONCILE_WS_MS = 15000L;
@@ -184,6 +189,7 @@ public class FrigateExplorerOverlay {
         this.imageLoader = imageLoader;
         this.onClose = onClose;
         this.eventClickListener = eventClickListener;
+        this.birdseyeInfo = (apiClient != null) ? apiClient.getCachedBirdseyeInfo() : BirdseyeInfo.DISABLED;
         this.recentPreviewController = new FrigatePreviewPlayerController(context, config, apiClient);
         this.mainHandler = new Handler(Looper.getMainLooper());
     }
@@ -466,6 +472,21 @@ public class FrigateExplorerOverlay {
     private void updateHeaderTabSelection() {
         styleHeaderTab(homeTabBtn, !isEventsBrowserActive);
         styleHeaderTab(eventsTabBtn, isEventsBrowserActive);
+        styleHeaderTab(birdseyeTabBtn, false);
+    }
+
+    private boolean isBirdseyeEnabled() {
+        return birdseyeInfo != null && birdseyeInfo.isEnabled();
+    }
+
+    private boolean shouldShowBirdseyeGridCard() {
+        return isBirdseyeEnabled() && config != null && config.isShowBirdseyeInGrid();
+    }
+
+    private void updateBirdseyeHeaderVisibility() {
+        if (birdseyeTabBtn != null) {
+            birdseyeTabBtn.setVisibility(isBirdseyeEnabled() ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void styleHeaderTab(LinearLayout tab, boolean active) {
@@ -580,6 +601,14 @@ public class FrigateExplorerOverlay {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         eventsLp.leftMargin = s(8);
         header.addView(eventsTabBtn, eventsLp);
+
+        birdseyeTabBtn = buildHeaderTab(tr("tab_birdseye"), MaterialIcons.BIRDSEYE, false,
+                v -> openLivePlayer(BirdseyeInfo.CAMERA_NAME));
+        LinearLayout.LayoutParams birdseyeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        birdseyeLp.leftMargin = s(8);
+        birdseyeTabBtn.setVisibility(isBirdseyeEnabled() ? View.VISIBLE : View.GONE);
+        header.addView(birdseyeTabBtn, birdseyeLp);
         updateHeaderTabSelection();
 
         // Flexible spacer
@@ -610,7 +639,7 @@ public class FrigateExplorerOverlay {
         rflp.gravity = Gravity.CENTER;
         refreshBtn.addView(refreshIconView, rflp);
         refreshBtn.setOnClickListener(v -> {
-            loadCameras();
+            loadCameras(true);
             if (isEventsBrowserActive && eventsBrowser != null) {
                 eventsBrowser.refresh();
             } else {
@@ -696,6 +725,10 @@ public class FrigateExplorerOverlay {
     }
 
     private void loadCameras() {
+        loadCameras(false);
+    }
+
+    private void loadCameras(boolean forceRefreshConfig) {
         apiClient.fetchCameras(new FrigateApiClient.Callback<List<FrigateCamera>>() {
             @Override
             public void onSuccess(List<FrigateCamera> cameras) {
@@ -712,6 +745,26 @@ public class FrigateExplorerOverlay {
             @Override
             public void onError(Exception error) {
                 // Silently continue
+            }
+        });
+        apiClient.fetchBirdseyeInfo(forceRefreshConfig, new FrigateApiClient.Callback<BirdseyeInfo>() {
+            @Override
+            public void onSuccess(BirdseyeInfo info) {
+                mainHandler.post(() -> {
+                    if (isDestroyed) return;
+                    BirdseyeInfo next = (info != null) ? info : BirdseyeInfo.DISABLED;
+                    boolean changed = !next.equals(birdseyeInfo);
+                    birdseyeInfo = next;
+                    updateBirdseyeHeaderVisibility();
+                    if (changed && (shouldShowBirdseyeGridCard() || birdseyeCardRendered)) {
+                        renderCamerasGrid();
+                    }
+                });
+            }
+
+            @Override
+            public void onError(Exception error) {
+                // Keep cached Birdseye info on transient errors
             }
         });
     }
@@ -778,6 +831,17 @@ public class FrigateExplorerOverlay {
                 renderRecentEvents();
                 loadEvents(false);
             }
+            if (homeScrollView != null) {
+                homeScrollView.requestLayout();
+            }
+        });
+    }
+
+    public void onBirdseyeGridSettingChanged() {
+        mainHandler.post(() -> {
+            if (isDestroyed) return;
+            updateBirdseyeHeaderVisibility();
+            renderCamerasGrid();
             if (homeScrollView != null) {
                 homeScrollView.requestLayout();
             }
@@ -1103,9 +1167,12 @@ public class FrigateExplorerOverlay {
         cameraPreviewMap.clear();
         cameraHighlightMap.clear();
         cameraBadgeMap.clear();
+        boolean showBirdseyeCard = shouldShowBirdseyeGridCard();
+        birdseyeCardRendered = showBirdseyeCard;
         camerasSectionTitle.setText(tr("section_cameras_count", discoveredCameras.size()));
 
-        if (discoveredCameras.isEmpty()) {
+        int totalCards = discoveredCameras.size() + (showBirdseyeCard ? 1 : 0);
+        if (totalCards == 0) {
             currentCameraCardHeight = 0;
             TextView emptyText = new TextView(context);
             emptyText.setText(tr("explorer_searching_cameras"));
@@ -1123,7 +1190,7 @@ public class FrigateExplorerOverlay {
 
         LinearLayout currentRow = null;
 
-        for (int i = 0; i < discoveredCameras.size(); i++) {
+        for (int i = 0; i < totalCards; i++) {
             if (i % columns == 0) {
                 currentRow = new LinearLayout(context);
                 currentRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1136,8 +1203,13 @@ public class FrigateExplorerOverlay {
                 camerasGridContainer.addView(currentRow);
             }
 
-            FrigateCamera camera = discoveredCameras.get(i);
-            View cameraCard = buildCameraCard(camera, cardHeight);
+            View cameraCard;
+            if (showBirdseyeCard && i == 0) {
+                cameraCard = buildBirdseyeGridCard(cardHeight);
+            } else {
+                FrigateCamera camera = discoveredCameras.get(showBirdseyeCard ? (i - 1) : i);
+                cameraCard = buildCameraCard(camera, cardHeight);
+            }
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
                     0, cardHeight, 1.0f);
             if (i % columns > 0) {
@@ -1147,7 +1219,7 @@ public class FrigateExplorerOverlay {
         }
 
         // Pad incomplete final row with invisible spacers so single cards stay aligned in their column
-        int remainder = discoveredCameras.size() % columns;
+        int remainder = totalCards % columns;
         if (remainder != 0 && currentRow != null) {
             int missing = columns - remainder;
             for (int m = 0; m < missing; m++) {
@@ -1196,7 +1268,8 @@ public class FrigateExplorerOverlay {
     }
 
     private void adjustCameraGridHeightIfNeeded() {
-        if (isDestroyed || isEventsBrowserActive || camerasGridContainer == null || discoveredCameras.isEmpty()) {
+        if (isDestroyed || isEventsBrowserActive || camerasGridContainer == null
+                || (discoveredCameras.isEmpty() && !birdseyeCardRendered)) {
             return;
         }
         int availGridHeight = getMeasuredAvailableCameraGridHeight();
@@ -1395,6 +1468,188 @@ public class FrigateExplorerOverlay {
         return card;
     }
 
+    private String formatBirdseyeModeLabel() {
+        String modeKey = (birdseyeInfo != null) ? birdseyeInfo.getMode() : "objects";
+        if ("continuous".equals(modeKey)) {
+            return tr("birdseye_mode_continuous");
+        } else if ("motion".equals(modeKey)) {
+            return tr("birdseye_mode_motion");
+        }
+        return tr("birdseye_mode_objects");
+    }
+
+    private View buildBirdseyeGridCard(int cardHeight) {
+        FrameLayout card = new FrameLayout(context);
+        card.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, cardHeight));
+
+        boolean hasRestream = birdseyeInfo != null && birdseyeInfo.isRestream();
+        boolean isDark = FrigateTheme.isDark(theme);
+
+        GradientDrawable cardBg;
+        if (hasRestream) {
+            cardBg = new GradientDrawable();
+            cardBg.setColor(isDark ? Color.parseColor("#000000") : FrigateTheme.surfaceContainer(theme));
+        } else {
+            int[] gradColors = isDark
+                    ? new int[]{Color.parseColor("#0F172A"), Color.parseColor("#1E293B")}
+                    : new int[]{FrigateTheme.surfaceContainerHigh(theme), FrigateTheme.surfaceContainer(theme)};
+            cardBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, gradColors);
+        }
+        cardBg.setCornerRadius(s(FrigateTheme.radiusRow(theme)));
+        cardBg.setStroke(s(1), FrigateTheme.outlineVariant(theme));
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        int margin = s(12);
+
+        if (hasRestream) {
+            // Live snapshot identical to regular camera cards (refreshed adaptively via cameraPreviewMap)
+            ImageView camPreview = new ImageView(context);
+            camPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            card.addView(camPreview, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            cameraPreviewMap.put(BirdseyeInfo.CAMERA_NAME, camPreview);
+            loadCameraWebpSnapshot(BirdseyeInfo.CAMERA_NAME, camPreview, System.currentTimeMillis());
+        } else {
+            // Clean Birdseye placeholder when restream is disabled (no /api/birdseye/latest.webp available)
+            LinearLayout placeholder = new LinearLayout(context);
+            placeholder.setOrientation(LinearLayout.VERTICAL);
+            placeholder.setGravity(Gravity.CENTER);
+            placeholder.setPadding(s(16), s(12), s(16), s(44));
+
+            FrameLayout iconBadge = new FrameLayout(context);
+            GradientDrawable ibBg = new GradientDrawable();
+            int primary = FrigateTheme.primary(theme);
+            ibBg.setColor(Color.argb(38, Color.red(primary), Color.green(primary), Color.blue(primary)));
+            ibBg.setCornerRadius(s(14));
+            ibBg.setStroke(s(1), Color.argb(95, Color.red(primary), Color.green(primary), Color.blue(primary)));
+            iconBadge.setBackground(ibBg);
+            int badgeBox = s(48);
+            LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(badgeBox, badgeBox);
+            ibLp.bottomMargin = s(10);
+            iconBadge.setLayoutParams(ibLp);
+
+            int iconSize = s(26);
+            ImageView bigIcon = MaterialIcons.createIconView(context, MaterialIcons.BIRDSEYE, primary, iconSize, theme);
+            FrameLayout.LayoutParams biLp = new FrameLayout.LayoutParams(iconSize, iconSize);
+            biLp.gravity = Gravity.CENTER;
+            iconBadge.addView(bigIcon, biLp);
+            placeholder.addView(iconBadge);
+
+            TextView phTitle = new TextView(context);
+            phTitle.setText(tr("birdseye_title"));
+            phTitle.setTextSize(sp(15));
+            phTitle.setTextColor(FrigateTheme.onSurface(theme));
+            phTitle.setTypeface(FrigateTheme.typeface(theme, 700));
+            phTitle.setIncludeFontPadding(false);
+            phTitle.setGravity(Gravity.CENTER);
+            placeholder.addView(phTitle);
+
+            TextView phSub = new TextView(context);
+            phSub.setText(tr("birdseye_placeholder_subtitle") + " · " + formatBirdseyeModeLabel());
+            phSub.setTextSize(sp(12));
+            phSub.setTextColor(FrigateTheme.onSurfaceVariant(theme));
+            phSub.setTypeface(FrigateTheme.typeface(theme, 500));
+            phSub.setIncludeFontPadding(false);
+            phSub.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = s(4);
+            placeholder.addView(phSub, subLp);
+
+            TextView phHint = new TextView(context);
+            phHint.setText(tr("birdseye_placeholder_tap"));
+            phHint.setTextSize(sp(11));
+            int muted = FrigateTheme.onSurfaceVariant(theme);
+            phHint.setTextColor(Color.argb(175, Color.red(muted), Color.green(muted), Color.blue(muted)));
+            phHint.setTypeface(FrigateTheme.typeface(theme, 400));
+            phHint.setIncludeFontPadding(false);
+            phHint.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hintLp.topMargin = s(6);
+            placeholder.addView(phHint, hintLp);
+
+            card.addView(placeholder, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+
+        // Bottom-Left Birdseye Name Pill
+        LinearLayout nameBadge = new LinearLayout(context);
+        nameBadge.setOrientation(LinearLayout.HORIZONTAL);
+        nameBadge.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable nbBg = new GradientDrawable();
+        nbBg.setColor(Color.argb(225, 15, 23, 42));
+        nbBg.setCornerRadius(s(10));
+        nameBadge.setBackground(nbBg);
+        nameBadge.setPadding(s(10), s(6), s(12), s(6));
+
+        ImageView nbIcon = MaterialIcons.createIconView(context, MaterialIcons.BIRDSEYE, Color.WHITE, s(16), theme);
+        LinearLayout.LayoutParams nbIconLp = new LinearLayout.LayoutParams(s(16), s(16));
+        nbIconLp.gravity = Gravity.CENTER_VERTICAL;
+        nbIconLp.rightMargin = s(6);
+        nameBadge.addView(nbIcon, nbIconLp);
+
+        TextView nbText = new TextView(context);
+        nbText.setText(tr("birdseye_title"));
+        nbText.setTextSize(sp(13));
+        nbText.setTextColor(Color.WHITE);
+        nbText.setTypeface(FrigateTheme.typeface(theme, 600));
+        nbText.setIncludeFontPadding(false);
+        nbText.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams nbTextLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nbTextLp.gravity = Gravity.CENTER_VERTICAL;
+        nameBadge.addView(nbText, nbTextLp);
+
+        FrameLayout.LayoutParams nbLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        nbLp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        nbLp.setMargins(margin, 0, 0, margin);
+        card.addView(nameBadge, nbLp);
+
+        // Bottom-Right Live stream button (matching regular camera cards)
+        LinearLayout playBtn = new LinearLayout(context);
+        playBtn.setOrientation(LinearLayout.HORIZONTAL);
+        playBtn.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable pbBg = new GradientDrawable();
+        pbBg.setColor(Color.parseColor("#E53935"));
+        pbBg.setCornerRadius(s(10));
+        playBtn.setBackground(pbBg);
+        playBtn.setPadding(s(11), s(6), s(13), s(6));
+
+        ImageView pbIcon = MaterialIcons.createIconView(context, MaterialIcons.PLAY, Color.WHITE, s(16), theme);
+        LinearLayout.LayoutParams pbIconLp = new LinearLayout.LayoutParams(s(16), s(16));
+        pbIconLp.gravity = Gravity.CENTER_VERTICAL;
+        pbIconLp.rightMargin = s(6);
+        playBtn.addView(pbIcon, pbIconLp);
+
+        TextView pbText = new TextView(context);
+        pbText.setText(tr("camera_btn_live"));
+        pbText.setTextSize(sp(12));
+        pbText.setTextColor(Color.WHITE);
+        pbText.setTypeface(FrigateTheme.typeface(theme, 600));
+        pbText.setIncludeFontPadding(false);
+        pbText.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams pbTextLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbTextLp.gravity = Gravity.CENTER_VERTICAL;
+        playBtn.addView(pbText, pbTextLp);
+
+        playBtn.setOnClickListener(v -> openLivePlayer(BirdseyeInfo.CAMERA_NAME));
+
+        FrameLayout.LayoutParams actLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        actLp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        actLp.setMargins(0, 0, margin, margin);
+        card.addView(playBtn, actLp);
+
+        card.setOnClickListener(v -> openLivePlayer(BirdseyeInfo.CAMERA_NAME));
+
+        return card;
+    }
+
     private void loadCameraWebpSnapshot(String cameraName, ImageView view, long nowWallMs) {
         if (cameraName == null || view == null || apiClient == null) return;
         int measuredH = view.getHeight();
@@ -1407,6 +1662,11 @@ public class FrigateExplorerOverlay {
 
     private boolean isCameraActive(String cameraName) {
         if (cameraName == null) return false;
+        if (BirdseyeInfo.isBirdseyeCamera(cameraName)) {
+            return !activeMotionCameras.isEmpty()
+                    || !activeEventsById.isEmpty()
+                    || !activeReviewCamById.isEmpty();
+        }
         if (activeMotionCameras.contains(cameraName)) return true;
         for (FrigateEvent ev : activeEventsById.values()) {
             if (ev != null && cameraName.equals(ev.getCamera())) return true;
@@ -1422,7 +1682,10 @@ public class FrigateExplorerOverlay {
         long nowElapsed = android.os.SystemClock.elapsedRealtime();
         for (Map.Entry<String, ImageView> entry : cameraPreviewMap.entrySet()) {
             String cam = entry.getKey();
-            long interval = isCameraActive(cam) ? ACTIVE_SNAPSHOT_INTERVAL_MS : IDLE_SNAPSHOT_INTERVAL_MS;
+            long activeInterval = BirdseyeInfo.isBirdseyeCamera(cam)
+                    ? BIRDSEYE_ACTIVE_SNAPSHOT_INTERVAL_MS
+                    : ACTIVE_SNAPSHOT_INTERVAL_MS;
+            long interval = isCameraActive(cam) ? activeInterval : IDLE_SNAPSHOT_INTERVAL_MS;
             Long last = lastSnapshotRequestMs.get(cam);
             if (last == null || (nowElapsed - last) >= interval) {
                 loadCameraWebpSnapshot(cam, entry.getValue(), nowWall);

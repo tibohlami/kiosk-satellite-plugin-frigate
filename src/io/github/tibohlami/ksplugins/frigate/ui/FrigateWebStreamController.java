@@ -40,6 +40,10 @@ public class FrigateWebStreamController {
         void onMseFps(int sessionId, int fps);
         void onWebAutoMuted(int sessionId);
         void onMseFallback(int sessionId, String reason);
+        default void onLiveJsmpegStarting() {}
+        default void onJsmpegPlaying(int sessionId) {}
+        default void onJsmpegFps(int sessionId, int fps) {}
+        default void onJsmpegError(int sessionId, String reason) {}
         void onHlsPlaying(int sessionId, int durationMs, boolean hasAudio);
         void onHlsProgress(int sessionId, int currentMs, int durationMs);
         void onHlsFps(int sessionId, int fps);
@@ -82,8 +86,11 @@ public class FrigateWebStreamController {
                     if (path != null && path.endsWith("/__plugin_assets__/hls.min.js") && host != null) {
                         return new WebResourceResponse("application/javascript", "UTF-8", host.openAsset("hls.min.js"));
                     }
+                    if (path != null && path.endsWith("/__plugin_assets__/jsmpeg.min.js") && host != null) {
+                        return new WebResourceResponse("application/javascript", "UTF-8", host.openAsset("jsmpeg.min.js"));
+                    }
                 } catch (Exception e) {
-                    android.util.Log.e("FrigatePlugin", "Failed to load hls.min.js asset", e);
+                    android.util.Log.e("FrigatePlugin", "Failed to load plugin JS asset", e);
                 }
                 return super.shouldInterceptRequest(view, request);
             }
@@ -119,18 +126,8 @@ public class FrigateWebStreamController {
         return liveWebView != null;
     }
 
-    public void startLiveMse(String camera, int sessionId, boolean muted) {
-        if (liveWebView == null || listener.isClosed()) return;
-
-        String baseUrl = config.getFrigateUrl();
-        applyAuthCookies(baseUrl, config.getAuthToken());
-
+    private String buildWsUrl(String baseUrl, String wsRelative) {
         closeWsRelay();
-        String encodedCam = camera;
-        try {
-            encodedCam = URLEncoder.encode(camera, "UTF-8");
-        } catch (Exception ignored) {}
-        String wsRelative = "/live/mse/api/ws?src=" + encodedCam;
         String wsUrl = null;
         if (config != null && config.isAllowInsecureSsl() && baseUrl.toLowerCase(Locale.US).startsWith("https://")) {
             try {
@@ -145,6 +142,20 @@ public class FrigateWebStreamController {
             String wsBase = baseUrl.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://");
             wsUrl = wsBase + wsRelative;
         }
+        return wsUrl;
+    }
+
+    public void startLiveMse(String camera, int sessionId, boolean muted) {
+        if (liveWebView == null || listener.isClosed()) return;
+
+        String baseUrl = config.getFrigateUrl();
+        applyAuthCookies(baseUrl, config.getAuthToken());
+
+        String encodedCam = camera;
+        try {
+            encodedCam = URLEncoder.encode(camera, "UTF-8");
+        } catch (Exception ignored) {}
+        String wsUrl = buildWsUrl(baseUrl, "/live/mse/api/ws?src=" + encodedCam);
 
         listener.onLiveMseStarting();
 
@@ -153,6 +164,34 @@ public class FrigateWebStreamController {
         }
 
         String html = buildMseHtml(wsUrl, muted, sessionId);
+        liveWebView.setVisibility(View.VISIBLE);
+        liveWebView.loadDataWithBaseURL(baseUrl + "/", html, "text/html", "UTF-8", null);
+    }
+
+    public void startLiveJsmpeg(String camera, int sessionId) {
+        if (liveWebView == null || listener.isClosed() || camera == null) return;
+        String cleanCam = camera.trim();
+        if (cleanCam.isEmpty() || cleanCam.contains("/") || cleanCam.contains("\\") || cleanCam.contains("..")) {
+            listener.onJsmpegError(sessionId, "invalid_stream");
+            return;
+        }
+
+        String baseUrl = config.getFrigateUrl();
+        applyAuthCookies(baseUrl, config.getAuthToken());
+
+        String encodedCam = cleanCam;
+        try {
+            encodedCam = URLEncoder.encode(cleanCam, "UTF-8").replace("+", "%20");
+        } catch (Exception ignored) {}
+        String wsUrl = buildWsUrl(baseUrl, "/live/jsmpeg/" + encodedCam);
+
+        listener.onLiveJsmpegStarting();
+
+        if (host != null) {
+            host.log("Frigate: Starting live JSMpeg for stream: " + cleanCam);
+        }
+
+        String html = buildJsmpegHtml(wsUrl, sessionId);
         liveWebView.setVisibility(View.VISIBLE);
         liveWebView.loadDataWithBaseURL(baseUrl + "/", html, "text/html", "UTF-8", null);
     }
@@ -176,6 +215,7 @@ public class FrigateWebStreamController {
 
     public void pauseLiveStream() {
         evalJs("if(window.pauseStream)pauseStream();");
+        closeWsRelay();
     }
 
     public void pauseVod() {
@@ -240,6 +280,7 @@ public class FrigateWebStreamController {
             cm.setAcceptCookie(true);
             cm.setAcceptThirdPartyCookies(liveWebView, true);
             cm.setCookie(baseUrl, "frigate_token=" + trimmed + "; Path=/; SameSite=Lax");
+            cm.flush();
         } catch (Throwable ignored) {}
     }
 
@@ -333,6 +374,58 @@ public class FrigateWebStreamController {
                 "window.setMuted=(m)=>{v.muted=!!m;};" +
                 "window.pauseStream=()=>{stopped=true;clearInterval(fpsTimer);try{v.pause();}catch(e){}try{if(ws)ws.close();}catch(e){}};" +
                 "window.stopStream=()=>{stopped=true;clearTimeout(watchdog);clearInterval(fpsTimer);try{v.pause();v.src='';}catch(e){}try{if(ws)ws.close();}catch(e){}};" +
+                "start();" +
+                "</script></body></html>";
+    }
+
+    private String buildJsmpegHtml(String wsUrl, int sessionId) {
+        String safeWs = jsonQuote(wsUrl);
+        return "<!DOCTYPE html><html><head><meta charset='utf-8'>" +
+                "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'>" +
+                "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:flex;align-items:center;justify-content:center;}" +
+                "canvas{width:100%;height:100%;object-fit:contain;display:block;background:transparent;opacity:0;transition:opacity 120ms ease-out;}</style></head><body>" +
+                "<canvas id='c'></canvas>" +
+                "<script src='/__plugin_assets__/jsmpeg.min.js'></script>" +
+                "<script>" +
+                "const WS_URL=" + safeWs + ";const SID=" + sessionId + ";" +
+                "const c=document.getElementById('c');let player=null,started=false,stopped=false,wsOpened=false,decodedFrames=0,lastFrames=0,lastFpsTs=0;" +
+                "function slog(m){if(!stopped&&window.AndroidBridge&&window.AndroidBridge.onStreamLog)window.AndroidBridge.onStreamLog(SID,m);}" +
+                "function markPlaying(){if(stopped)return;c.style.opacity='1';if(!started){started=true;clearTimeout(watchdog);if(window.AndroidBridge&&window.AndroidBridge.onJsmpegPlaying)window.AndroidBridge.onJsmpegPlaying(SID);}}" +
+                "function destroyPlayerSafe(){" +
+                "  if(!player)return;const p=player;player=null;" +
+                "  try{if(p.source){p.source.shouldAttemptReconnect=false;if(p.source.reconnectTimeoutId){clearTimeout(p.source.reconnectTimeoutId);p.source.reconnectTimeoutId=0;}}}catch(e){}" +
+                "  try{p.destroy();}catch(e){try{p.pause();}catch(e2){}try{if(p.source&&p.source.socket)p.source.socket.close();}catch(e2){}try{if(p.renderer&&p.renderer.destroy)p.renderer.destroy();}catch(e2){}}" +
+                "}" +
+                "function fail(r){clearTimeout(watchdog);if(!stopped){stopped=true;clearInterval(fpsTimer);destroyPlayerSafe();if(window.AndroidBridge&&window.AndroidBridge.onJsmpegError)window.AndroidBridge.onJsmpegError(SID,r);}}" +
+                "let fpsTimer=setInterval(()=>{if(stopped||!started)return;const now=Date.now();if(lastFpsTs>0){const dt=now-lastFpsTs;if(dt>=500){const fps=Math.max(0,Math.round(((decodedFrames-lastFrames)*1000)/dt));if(window.AndroidBridge&&window.AndroidBridge.onJsmpegFps)window.AndroidBridge.onJsmpegFps(SID,fps);}}lastFrames=decodedFrames;lastFpsTs=now;},1000);" +
+                "let watchdog=setTimeout(()=>{if(!started&&!stopped){if(wsOpened){markPlaying();}else{fail('timeout');}}},6500);" +
+                "function start(){" +
+                "  if(stopped)return;" +
+                "  if(typeof JSMpeg==='undefined'||!JSMpeg.Player){fail('jsmpeg_missing');return;}" +
+                "  try{" +
+                "    player=new JSMpeg.Player(WS_URL,{" +
+                "      canvas:c,audio:false,disableGl:false,preserveDrawingBuffer:false,pauseWhenHidden:false," +
+                "      reconnectInterval:2,videoBufferSize:1024*1024," +
+                "      onSourceEstablished:()=>{slog('[JSMPEG] source established');markPlaying();}," +
+                "      onVideoDecode:()=>{decodedFrames++;if(!started)markPlaying();}" +
+                "    });" +
+                "    if(player&&player.source){" +
+                "      function hookSock(sock){" +
+                "        if(!sock||sock._ksHooked)return;" +
+                "        sock._ksHooked=true;" +
+                "        sock.addEventListener('open',()=>{wsOpened=true;slog('[JSMPEG] ws opened');});" +
+                "        sock.addEventListener('error',()=>{if(!started&&!wsOpened)fail('ws_err');});" +
+                "        sock.addEventListener('close',(ev)=>{if(!stopped&&!started&&!wsOpened)fail('ws_close_'+(ev&&ev.code?ev.code:0));});" +
+                "      }" +
+                "      if(player.source.socket){hookSock(player.source.socket);}" +
+                "      const origStart=player.source.start.bind(player.source);" +
+                "      player.source.start=function(){const r=origStart();hookSock(player.source.socket);return r;};" +
+                "    }" +
+                "  }catch(e){fail('jsmpeg_init');}" +
+                "}" +
+                "window.setMuted=()=>{};" +
+                "window.pauseStream=()=>{stopped=true;clearTimeout(watchdog);clearInterval(fpsTimer);try{if(player)player.pause();}catch(e){}try{if(player&&player.source){player.source.shouldAttemptReconnect=false;if(player.source.reconnectTimeoutId){clearTimeout(player.source.reconnectTimeoutId);player.source.reconnectTimeoutId=0;}if(player.source.socket)player.source.socket.close();}}catch(e){}};" +
+                "window.stopStream=()=>{stopped=true;clearTimeout(watchdog);clearInterval(fpsTimer);destroyPlayerSafe();};" +
                 "start();" +
                 "</script></body></html>";
     }
@@ -513,6 +606,43 @@ public class FrigateWebStreamController {
                     return;
                 }
                 listener.onMseFallback(sessionId, reason);
+            });
+        }
+
+        @JavascriptInterface
+        public void onJsmpegPlaying(int sessionId) {
+            mainHandler.post(() -> {
+                if (listener.isClosed() || !listener.isLiveStreamMode() || sessionId != listener.getStreamSessionId()) {
+                    return;
+                }
+                listener.onJsmpegPlaying(sessionId);
+            });
+        }
+
+        @JavascriptInterface
+        public void onJsmpegFps(int sessionId, int fps) {
+            mainHandler.post(() -> {
+                if (listener.isClosed() || !listener.isLiveStreamMode() || sessionId != listener.getStreamSessionId()) {
+                    return;
+                }
+                listener.onJsmpegFps(sessionId, fps);
+            });
+        }
+
+        @JavascriptInterface
+        public void onJsmpegError(int sessionId, String reason) {
+            final String safeReason;
+            if (reason == null || reason.trim().isEmpty()) {
+                safeReason = "jsmpeg_error";
+            } else {
+                String trimmed = reason.trim();
+                safeReason = trimmed.length() > 120 ? trimmed.substring(0, 120) : trimmed;
+            }
+            mainHandler.post(() -> {
+                if (listener.isClosed() || !listener.isLiveStreamMode() || sessionId != listener.getStreamSessionId()) {
+                    return;
+                }
+                listener.onJsmpegError(sessionId, safeReason);
             });
         }
 

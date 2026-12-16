@@ -46,6 +46,11 @@ Third-Party Open-Source Software & Assets
    Source: https://github.com/video-dev/hls.js
    License: Apache License, Version 2.0
 
+2. JSMpeg
+   Bundled asset: assets/jsmpeg.min.js
+   Source: https://github.com/phoboslab/jsmpeg
+   License: MIT License (Copyright Dominic Szablewski)
+
 2. AndroidX Media3 / ExoPlayer (v1.5.1)
    Bundled & shaded libraries (`libs/media3/media3-*-1.5.1.jar`):
    media3-common, media3-container, media3-database, media3-datasource,

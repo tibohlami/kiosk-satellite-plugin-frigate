@@ -2,6 +2,7 @@ package io.github.tibohlami.ksplugins.frigate.api;
 
 import io.github.tibohlami.ksplugins.frigate.config.FrigateConfig;
 import me.jxl.kiosk.plugins.PluginHost;
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import io.github.tibohlami.ksplugins.frigate.model.ConnectionTestResult;
 import io.github.tibohlami.ksplugins.frigate.model.DaySummary;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateCamera;
@@ -51,11 +52,18 @@ public class FrigateApiClient {
         void onError(Exception error);
     }
 
+    private static final long CONFIG_CACHE_TTL_MS = 15_000L;
+
     private final FrigateConfig config;
     private PluginHost host;
     private final ExecutorService executor;
     private final Object loginLock = new Object();
+    private final Object configFetchLock = new Object();
     private volatile boolean isShutdown = false;
+    private volatile BirdseyeInfo cachedBirdseyeInfo = null;
+    private String cachedConfigJson = null;
+    private String cachedConfigUrl = null;
+    private long cachedConfigAtMs = 0L;
 
     public FrigateApiClient(FrigateConfig config) {
         this(config, null);
@@ -185,7 +193,7 @@ public class FrigateApiClient {
             executor.execute(() -> {
                 if (isShutdown) return;
                 try {
-                    String response = executeGet(config.getFrigateUrl() + "/api/config");
+                    String response = getConfigJson(false);
                     if (isShutdown) return;
                     java.util.Set<String> labels = new java.util.LinkedHashSet<>();
                     JSONObject root = new JSONObject(response);
@@ -663,11 +671,89 @@ public class FrigateApiClient {
             executor.execute(() -> {
                 if (isShutdown) return;
                 try {
-                    String response = executeGet(config.getFrigateUrl() + "/api/config");
+                    String response = getConfigJson(false);
                     if (isShutdown) return;
                     callback.onSuccess(FrigateJsonParser.parseTrackedLabelsFromConfig(response));
                 } catch (Throwable e) {
                     if (!isShutdown) {
+                        callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ignored) {}
+    }
+
+    /**
+     * Returns the last fetched Birdseye configuration, or {@link BirdseyeInfo#DISABLED} if unknown.
+     */
+    public BirdseyeInfo getCachedBirdseyeInfo() {
+        BirdseyeInfo info = cachedBirdseyeInfo;
+        return info != null ? info : BirdseyeInfo.DISABLED;
+    }
+
+    public boolean hasFetchedBirdseyeInfo() {
+        return cachedBirdseyeInfo != null;
+    }
+
+    public void resetCachedBirdseyeInfo() {
+        cachedBirdseyeInfo = null;
+        synchronized (configFetchLock) {
+            cachedConfigJson = null;
+            cachedConfigUrl = null;
+            cachedConfigAtMs = 0L;
+        }
+    }
+
+    private String getConfigJson(boolean forceRefresh) throws Exception {
+        final String baseUrl = config.getFrigateUrl();
+        synchronized (configFetchLock) {
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (!forceRefresh
+                    && cachedConfigJson != null
+                    && baseUrl.equals(cachedConfigUrl)
+                    && (nowMs - cachedConfigAtMs) < CONFIG_CACHE_TTL_MS) {
+                return cachedConfigJson;
+            }
+            String response = executeGet(baseUrl + "/api/config");
+            cachedConfigJson = response;
+            cachedConfigUrl = baseUrl;
+            cachedConfigAtMs = android.os.SystemClock.elapsedRealtime();
+            cacheBirdseyeFromConfigQuietly(response);
+            return response;
+        }
+    }
+
+    private void cacheBirdseyeFromConfigQuietly(String configJson) {
+        try {
+            cachedBirdseyeInfo = FrigateJsonParser.parseBirdseyeFromConfig(configJson);
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Fetches Frigate's {@code birdseye} configuration from {@code /api/config} (reusing a short TTL cache).
+     */
+    public void fetchBirdseyeInfo(Callback<BirdseyeInfo> callback) {
+        fetchBirdseyeInfo(false, callback);
+    }
+
+    /**
+     * Fetches Frigate's {@code birdseye} configuration from {@code /api/config}.
+     */
+    public void fetchBirdseyeInfo(boolean forceRefresh, Callback<BirdseyeInfo> callback) {
+        if (isShutdown || executor.isShutdown()) return;
+        try {
+            executor.execute(() -> {
+                if (isShutdown) return;
+                try {
+                    String response = getConfigJson(forceRefresh);
+                    if (isShutdown) return;
+                    BirdseyeInfo info = FrigateJsonParser.parseBirdseyeFromConfig(response);
+                    cachedBirdseyeInfo = info;
+                    if (callback != null) {
+                        callback.onSuccess(info);
+                    }
+                } catch (Throwable e) {
+                    if (!isShutdown && callback != null) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
                     }
                 }
@@ -963,7 +1049,9 @@ public class FrigateApiClient {
             long respBytes = sb.toString().getBytes(StandardCharsets.UTF_8).length;
             FrigateHttpHelper.logApiDebug(host, config, "GET", url.toString(), respBytes);
 
-            JSONObject json = new JSONObject(sb.toString());
+            String configBody = sb.toString();
+            cacheBirdseyeFromConfigQuietly(configBody);
+            JSONObject json = new JSONObject(configBody);
             JSONObject cameras = json.optJSONObject("cameras");
             int cameraCount = cameras != null ? cameras.length() : 0;
 

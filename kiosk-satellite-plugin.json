@@ -118,6 +118,14 @@
       "description": "Filter the Latest Events strip to show alerts only, or both alerts and detections"
     },
     {
+      "key": "showBirdseyeInGrid",
+      "group": "Main screen",
+      "type": "boolean",
+      "title": "Show Birdseye in camera grid",
+      "default": false,
+      "description": "Display Birdseye as the first card in the cameras grid when Birdseye is enabled in Frigate (shows a live snapshot if birdseye restream is enabled, or a placeholder otherwise)"
+    },
+    {
       "key": "previewClipsOnSelection",
       "group": "Events",
       "type": "boolean",
@@ -131,7 +139,7 @@
       "type": "boolean",
       "title": "Show stream transport badge",
       "default": true,
-      "description": "Display a small pill in the player header indicating the active stream mode (HLS, MP4, MSE, MJPEG)"
+      "description": "Display a small pill in the player header indicating the active stream mode (HLS, MP4, MSE, JSMPEG, MJPEG)"
     },
     {
       "key": "showObjectBoxesByDefault",
@@ -288,6 +296,10 @@
     {
       "id": "openCamera",
       "title": "Open Camera Live/History"
+    },
+    {
+      "id": "openBirdseye",
+      "title": "Open Birdseye Fullscreen"
     },
     {
       "id": "hidePlayer",

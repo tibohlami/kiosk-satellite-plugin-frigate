@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.tibohlami.ksplugins.frigate.api;
 
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import io.github.tibohlami.ksplugins.frigate.model.DaySummary;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateCamera;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateEvent;
@@ -152,6 +153,23 @@ final class FrigateJsonParser {
             }
         }
         return new ArrayList<>(labels);
+    }
+
+    static BirdseyeInfo parseBirdseyeFromConfig(String response) throws Exception {
+        if (response == null || response.trim().isEmpty()) {
+            return BirdseyeInfo.DISABLED;
+        }
+        JSONObject cfg = new JSONObject(response);
+        JSONObject birdseye = cfg.optJSONObject("birdseye");
+        if (birdseye == null) {
+            return BirdseyeInfo.DISABLED;
+        }
+        boolean enabled = birdseye.optBoolean("enabled", false);
+        boolean restream = birdseye.optBoolean("restream", false);
+        int width = birdseye.optInt("width", 1280);
+        int height = birdseye.optInt("height", 720);
+        String mode = birdseye.optString("mode", "objects");
+        return new BirdseyeInfo(enabled, restream, width, height, mode);
     }
 
     static List<DaySummary> parseEventsSummary(String response) throws Exception {

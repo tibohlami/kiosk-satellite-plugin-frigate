@@ -20,6 +20,7 @@ import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateEventsWsClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateUrlAutoDetector;
 import io.github.tibohlami.ksplugins.frigate.config.FrigateConfig;
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import io.github.tibohlami.ksplugins.frigate.model.ConnectionTestResult;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateCamera;
 import io.github.tibohlami.ksplugins.frigate.model.FrigateEvent;
@@ -63,6 +64,7 @@ public final class FrigatePlugin implements KioskPlugin {
     private static final String ENTITY_CAMERAS_SUMMARY = "cameras";
     private static final String ENTITY_CAMERAS_SUMMARY_NAME = "Cameras";
     private static final String DASHBOARD_OPEN_CAMERA_PREFIX = "ks://plugin/kiosk-satellite-frigate/openCamera/";
+    private static final String DASHBOARD_OPEN_BIRDSEYE = "ks://plugin/kiosk-satellite-frigate/openBirdseye";
     private static final String SELECT_OPTION_CLOSED = "Closed";
     private static final int MAX_SELECT_OPTIONS = 32;
     private static final int MAX_CAMERA_LINK_SENSORS = 27; // Reserve slots for frigate_status, active_camera, active_pip_camera, activity_overlay_mode, cameras
@@ -85,6 +87,9 @@ public final class FrigatePlugin implements KioskPlugin {
     private long playerOverlayGeneration = 0L;
     private FrigateEvent lastPlayerEvent = null;
     private String[] cameraSelectOptions = null;
+    private String[] pipCameraSelectOptions = null;
+    private List<FrigateCamera> lastDiscoveredCameras = Collections.emptyList();
+    private BirdseyeInfo lastBirdseyeInfo = BirdseyeInfo.DISABLED;
     private String activeSelectCamera = SELECT_OPTION_CLOSED;
     private String activeSelectPipCamera = SELECT_OPTION_CLOSED;
     private final Map<String, String> publishedCameraSensors = new LinkedHashMap<>();
@@ -185,12 +190,15 @@ public final class FrigatePlugin implements KioskPlugin {
         boolean uiScaleChanged = false;
         boolean pillChanged = false;
         boolean latestEventsChanged = false;
+        boolean birdseyeGridChanged = false;
         boolean languageChanged = false;
         if (config != null) {
+            String prevUrl = config.getFrigateUrl();
             float prevScale = config.getUiScale();
             boolean prevPill = config.isShowStreamModePill();
             boolean prevShowLatestEvents = config.isShowLatestEvents();
             String prevLatestEventsSeverity = config.getLatestEventsSeverity();
+            boolean prevShowBirdseyeInGrid = config.isShowBirdseyeInGrid();
             String prevLanguage = config.getLanguage();
             // Mirror host settings in memory without calling host.saveSettings(),
             // which would overwrite/drop host-persisted keys.
@@ -199,12 +207,16 @@ public final class FrigatePlugin implements KioskPlugin {
             pillChanged = (config.isShowStreamModePill() != prevPill);
             latestEventsChanged = (config.isShowLatestEvents() != prevShowLatestEvents)
                     || !config.getLatestEventsSeverity().equals(prevLatestEventsSeverity);
+            birdseyeGridChanged = (config.isShowBirdseyeInGrid() != prevShowBirdseyeInGrid);
             languageChanged = !config.getLanguage().equals(prevLanguage);
             if (imageLoader != null) {
                 imageLoader.setConfig(config);
                 imageLoader.setAuthToken(config.getAuthToken());
             }
             if (apiClient != null) {
+                if (!prevUrl.equals(config.getFrigateUrl())) {
+                    apiClient.resetCachedBirdseyeInfo();
+                }
                 apiClient.ensureAuthenticatedAsync(() -> {
                     refreshCameraSelectAsync();
                     refreshPipObjectChoicesAsync();
@@ -233,6 +245,11 @@ public final class FrigatePlugin implements KioskPlugin {
                 final FrigateExplorerOverlay exp = activeExplorerOverlay;
                 runOnMainThread(exp::onLatestEventsSettingsChanged);
             }
+            if (birdseyeGridChanged && isExplorerOpen
+                    && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
+                final FrigateExplorerOverlay exp = activeExplorerOverlay;
+                runOnMainThread(exp::onBirdseyeGridSettingChanged);
+            }
             if (pillChanged && isPlayerOpen && lastPlayerEvent != null) {
                 showPlayerModal(lastPlayerEvent);
             }
@@ -249,6 +266,8 @@ public final class FrigatePlugin implements KioskPlugin {
             hidePlayerModal();
         } else if ("openCamera".equals(command)) {
             openLiveCamera(extractCameraArgument(arguments));
+        } else if ("openBirdseye".equals(command)) {
+            openBirdseye();
         } else if ("showCameraPipOverlay".equals(command)) {
             showCameraOverlayCommand(arguments);
         } else if ("hideCameraPipOverlay".equals(command)) {
@@ -260,7 +279,12 @@ public final class FrigatePlugin implements KioskPlugin {
 
     private synchronized void showCameraOverlayCommand(Map<String, Object> arguments) {
         if (config == null || host == null || pipManager == null) return;
-        String cam = resolveCameraOrDefault(extractCameraArgument(arguments));
+        String requested = extractCameraArgument(arguments);
+        if (BirdseyeInfo.isBirdseyeCamera(requested)) {
+            host.log("Frigate: Birdseye is only supported in fullscreen mode (PiP ignored)");
+            return;
+        }
+        String cam = resolvePipCameraOrDefault(requested);
         if (cam == null || cam.isEmpty()) return;
 
         String pos = getOptionalStringArg(arguments, "position");
@@ -275,13 +299,16 @@ public final class FrigatePlugin implements KioskPlugin {
         pipManager.showManualOverlay(cam, pos, size, duration, layer, audio);
     }
 
-    private String resolveCameraOrDefault(String requestedCamera) {
+    private String resolvePipCameraOrDefault(String requestedCamera) {
         String cam = (requestedCamera != null) ? requestedCamera.trim() : "";
         if (cam.isEmpty() && config != null) {
             cam = config.getDefaultCamera();
         }
-        if ((cam == null || cam.isEmpty()) && cameraSelectOptions != null && cameraSelectOptions.length > 1) {
-            cam = cameraSelectOptions[1];
+        if (BirdseyeInfo.isBirdseyeCamera(cam)) {
+            cam = "";
+        }
+        if ((cam == null || cam.isEmpty()) && pipCameraSelectOptions != null && pipCameraSelectOptions.length > 1) {
+            cam = pipCameraSelectOptions[1];
         }
         return (cam != null && !cam.trim().isEmpty()) ? cam.trim() : null;
     }
@@ -342,13 +369,30 @@ public final class FrigatePlugin implements KioskPlugin {
         return null;
     }
 
+    private synchronized void openBirdseye() {
+        if (config == null || host == null) return;
+        if (apiClient != null && apiClient.hasFetchedBirdseyeInfo()
+                && !apiClient.getCachedBirdseyeInfo().isEnabled()) {
+            host.log("Frigate: Ignored openBirdseye request because Birdseye is disabled in Frigate");
+            return;
+        }
+        showPlayerModal(new FrigateEvent(null, BirdseyeInfo.CAMERA_NAME, "Live", null, 1.0,
+                0, 0, true, true, null, null));
+    }
+
     private synchronized void openLiveCamera(String requestedCamera) {
         if (config == null || host == null) return;
         String cam = (requestedCamera != null) ? requestedCamera.trim() : "";
+        if (BirdseyeInfo.isBirdseyeCamera(cam)) {
+            openBirdseye();
+            return;
+        }
         if (cam.isEmpty()) {
             cam = config.getDefaultCamera();
         }
-        if ((cam == null || cam.isEmpty()) && cameraSelectOptions != null && cameraSelectOptions.length > 1) {
+        if ((cam == null || cam.isEmpty()) && pipCameraSelectOptions != null && pipCameraSelectOptions.length > 1) {
+            cam = pipCameraSelectOptions[1];
+        } else if ((cam == null || cam.isEmpty()) && cameraSelectOptions != null && cameraSelectOptions.length > 1) {
             cam = cameraSelectOptions[1];
         }
         if (cam == null || cam.isEmpty()) {
@@ -417,7 +461,7 @@ public final class FrigatePlugin implements KioskPlugin {
                     if (pipManager != null) {
                         pipManager.hideManualOverlay();
                     }
-                } else if (containsOption(cameraSelectOptions, option)) {
+                } else if (!BirdseyeInfo.isBirdseyeCamera(option) && containsOption(pipCameraSelectOptions, option)) {
                     if (pipManager != null) {
                         pipManager.showManualOverlay(option, null, null, null, null, null);
                     }
@@ -510,12 +554,32 @@ public final class FrigatePlugin implements KioskPlugin {
         client.fetchCameras(new FrigateApiClient.Callback<List<FrigateCamera>>() {
             @Override
             public void onSuccess(List<FrigateCamera> cameras) {
-                updateCameraSelectOptions(cameras);
+                synchronized (FrigatePlugin.this) {
+                    lastDiscoveredCameras = (cameras != null) ? new ArrayList<>(cameras) : Collections.emptyList();
+                    updateCameraSelectOptions(lastDiscoveredCameras);
+                }
             }
 
             @Override
             public void onError(Exception error) {
                 onCameraRefreshError();
+            }
+        });
+        client.fetchBirdseyeInfo(new FrigateApiClient.Callback<BirdseyeInfo>() {
+            @Override
+            public void onSuccess(BirdseyeInfo info) {
+                synchronized (FrigatePlugin.this) {
+                    BirdseyeInfo next = (info != null) ? info : BirdseyeInfo.DISABLED;
+                    if (!next.equals(lastBirdseyeInfo)) {
+                        lastBirdseyeInfo = next;
+                        updateCameraSelectOptions(lastDiscoveredCameras);
+                    }
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                // Keep cached Birdseye info on transient errors
             }
         });
     }
@@ -534,30 +598,54 @@ public final class FrigatePlugin implements KioskPlugin {
     private synchronized void updateCameraSelectOptions(List<FrigateCamera> cameras) {
         if (host == null || cameras == null) return;
         publishCameraReadings(cameras);
-        if (cameras.isEmpty()) return;
-        Set<String> unique = new LinkedHashSet<>();
-        unique.add(SELECT_OPTION_CLOSED);
+        boolean birdseyeEnabled = lastBirdseyeInfo != null && lastBirdseyeInfo.isEnabled();
+        if (cameras.isEmpty() && !birdseyeEnabled) return;
+
+        Set<String> pipUnique = new LinkedHashSet<>();
+        pipUnique.add(SELECT_OPTION_CLOSED);
+
+        Set<String> fullUnique = new LinkedHashSet<>();
+        fullUnique.add(SELECT_OPTION_CLOSED);
+        if (birdseyeEnabled) {
+            fullUnique.add(BirdseyeInfo.CAMERA_NAME);
+        }
+
         for (FrigateCamera cam : cameras) {
-            if (unique.size() >= MAX_SELECT_OPTIONS) break;
             if (cam == null || cam.getName() == null) continue;
             String name = cam.getName().trim();
-            if (!name.isEmpty() && name.length() <= 80 && !SELECT_OPTION_CLOSED.equals(name)) {
-                unique.add(name);
+            if (!name.isEmpty() && name.length() <= 80 && !SELECT_OPTION_CLOSED.equals(name)
+                    && !BirdseyeInfo.isBirdseyeCamera(name)) {
+                if (pipUnique.size() < MAX_SELECT_OPTIONS) {
+                    pipUnique.add(name);
+                }
+                if (fullUnique.size() < MAX_SELECT_OPTIONS) {
+                    fullUnique.add(name);
+                }
             }
         }
-        if (unique.size() <= 1) return;
-        String[] nextOptions = unique.toArray(new String[0]);
-        boolean optionsChanged = !Arrays.equals(this.cameraSelectOptions, nextOptions);
-        this.cameraSelectOptions = nextOptions;
-        if (!isPlayerOpen || !containsOption(nextOptions, activeSelectCamera)) {
-            activeSelectCamera = SELECT_OPTION_CLOSED;
+
+        if (fullUnique.size() > 1) {
+            String[] nextFullOptions = fullUnique.toArray(new String[0]);
+            boolean fullChanged = !Arrays.equals(this.cameraSelectOptions, nextFullOptions);
+            this.cameraSelectOptions = nextFullOptions;
+            if (!isPlayerOpen || !containsOption(nextFullOptions, activeSelectCamera)) {
+                activeSelectCamera = SELECT_OPTION_CLOSED;
+            }
+            if (fullChanged) {
+                publishCurrentCameraSelectState();
+            }
         }
-        if (!containsOption(nextOptions, activeSelectPipCamera)) {
-            activeSelectPipCamera = SELECT_OPTION_CLOSED;
-        }
-        if (optionsChanged) {
-            publishCurrentCameraSelectState();
-            publishCurrentPipCameraSelectState();
+
+        if (pipUnique.size() > 1) {
+            String[] nextPipOptions = pipUnique.toArray(new String[0]);
+            boolean pipChanged = !Arrays.equals(this.pipCameraSelectOptions, nextPipOptions);
+            this.pipCameraSelectOptions = nextPipOptions;
+            if (!containsOption(nextPipOptions, activeSelectPipCamera)) {
+                activeSelectPipCamera = SELECT_OPTION_CLOSED;
+            }
+            if (pipChanged) {
+                publishCurrentPipCameraSelectState();
+            }
         }
     }
 
@@ -608,6 +696,12 @@ public final class FrigatePlugin implements KioskPlugin {
         usedKeys.add(ENTITY_PIP_CAMERA_SELECT);
         usedKeys.add(ENTITY_PIP_MODE_SELECT);
         usedKeys.add(ENTITY_CAMERAS_SUMMARY);
+
+        if (lastBirdseyeInfo != null && lastBirdseyeInfo.isEnabled() && nextSensors.size() < MAX_CAMERA_LINK_SENSORS) {
+            String key = toCameraEntityKey(BirdseyeInfo.CAMERA_NAME, usedKeys);
+            nextSensors.put(key, DASHBOARD_OPEN_BIRDSEYE);
+            nextNames.put(key, "Birdseye");
+        }
 
         for (String camName : cameraNames) {
             if (nextSensors.size() >= MAX_CAMERA_LINK_SENSORS) break;
@@ -736,12 +830,12 @@ public final class FrigatePlugin implements KioskPlugin {
     }
 
     private synchronized void publishCurrentPipCameraSelectState() {
-        if (host == null || cameraSelectOptions == null || cameraSelectOptions.length == 0) return;
-        String state = containsOption(cameraSelectOptions, activeSelectPipCamera)
+        if (host == null || pipCameraSelectOptions == null || pipCameraSelectOptions.length == 0) return;
+        String state = containsOption(pipCameraSelectOptions, activeSelectPipCamera)
                 ? activeSelectPipCamera
                 : SELECT_OPTION_CLOSED;
         try {
-            host.publishSelect(ENTITY_PIP_CAMERA_SELECT, ENTITY_PIP_CAMERA_SELECT_NAME, cameraSelectOptions, state);
+            host.publishSelect(ENTITY_PIP_CAMERA_SELECT, ENTITY_PIP_CAMERA_SELECT_NAME, pipCameraSelectOptions, state);
         } catch (UnsupportedOperationException | LinkageError | IllegalArgumentException | IllegalStateException ignored) {}
     }
 
@@ -817,6 +911,9 @@ public final class FrigatePlugin implements KioskPlugin {
         this.playerOverlayGeneration = 0L;
         this.lastPlayerEvent = null;
         this.cameraSelectOptions = null;
+        this.pipCameraSelectOptions = null;
+        this.lastDiscoveredCameras = Collections.emptyList();
+        this.lastBirdseyeInfo = BirdseyeInfo.DISABLED;
         this.activeSelectCamera = SELECT_OPTION_CLOSED;
         this.activeSelectPipCamera = SELECT_OPTION_CLOSED;
         this.publishedCameraSensors.clear();

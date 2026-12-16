@@ -29,6 +29,14 @@
 
     <string name="tab_home">Accueil</string>
     <string name="tab_events">Événements</string>
+    <string name="tab_birdseye">Birdseye</string>
+    <string name="birdseye_title">Birdseye</string>
+    <string name="birdseye_placeholder_subtitle">Vue multi-caméras</string>
+    <string name="birdseye_placeholder_tap">Appuyez pour ouvrir le direct</string>
+    <string name="birdseye_disabled_error">Birdseye est désactivé dans Frigate.</string>
+    <string name="birdseye_mode_objects">Objets</string>
+    <string name="birdseye_mode_motion">Mouvement</string>
+    <string name="birdseye_mode_continuous">Continu</string>
     <string name="section_last_events">Derniers événements</string>
     <string name="section_last_events_count">Derniers événements (%1$d)</string>
     <string name="section_cameras">Caméras</string>

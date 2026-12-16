@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Localhost-only WebSocket TCP/TLS relay used when allowInsecureSsl is enabled
@@ -25,6 +26,7 @@ import java.util.UUID;
 public final class WsTlsRelay implements Closeable {
 
     private static final int MAX_HEADER_BYTES = 16384;
+    private static final Pattern SAFE_STREAM_SEGMENT = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final FrigateConfig config;
     private final String upstreamScheme;
@@ -134,10 +136,9 @@ public final class WsTlsRelay implements Closeable {
                 upstreamPath = "/";
             }
 
-            // Strictly restrict forwarded requests to Frigate's MSE WebSocket endpoint
+            // Strictly restrict forwarded requests to Frigate's MSE or JSMpeg live WebSocket endpoints
             String pathOnly = upstreamPath.contains("?") ? upstreamPath.substring(0, upstreamPath.indexOf('?')) : upstreamPath;
-            String allowedPrefix = upstreamPathPrefix + "/live/mse/api/ws";
-            if (!pathOnly.equals(allowedPrefix) && !pathOnly.equals("/live/mse/api/ws")) {
+            if (!isAllowedUpstreamWsPath(pathOnly, upstreamPathPrefix)) {
                 clientOut.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 clientOut.flush();
                 return;
@@ -207,6 +208,22 @@ public final class WsTlsRelay implements Closeable {
             activeSockets.remove(client);
             closeQuietly(client);
         }
+    }
+
+    static boolean isAllowedUpstreamWsPath(String pathOnly, String pathPrefix) {
+        if (pathOnly == null || pathOnly.isEmpty()) return false;
+        String prefix = (pathPrefix != null) ? pathPrefix : "";
+        if (pathOnly.equals(prefix + "/live/mse/api/ws") || pathOnly.equals("/live/mse/api/ws")) {
+            return true;
+        }
+        String jsmpegWithPrefix = prefix + "/live/jsmpeg/";
+        String streamName = null;
+        if (!prefix.isEmpty() && pathOnly.startsWith(jsmpegWithPrefix)) {
+            streamName = pathOnly.substring(jsmpegWithPrefix.length());
+        } else if (pathOnly.startsWith("/live/jsmpeg/")) {
+            streamName = pathOnly.substring("/live/jsmpeg/".length());
+        }
+        return streamName != null && SAFE_STREAM_SEGMENT.matcher(streamName).matches();
     }
 
     private static String readHttpHeaderBlock(InputStream in) throws IOException {

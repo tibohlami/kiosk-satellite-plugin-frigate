@@ -12,6 +12,7 @@ Native Frigate NVR camera viewer with live streams, events & reviews browser, cl
 - **Cameras & Real-Time Live View**:
   - Camera grid with adaptive live snapshots (faster refresh during motion/detections) and one-tap live player launch.
   - Real-time live video/audio playback.
+  - **Birdseye Fullscreen View**: Dedicated fullscreen Birdseye player supporting both `birdseye.restream: true` (go2rtc MSE with automatic JSMpeg fallback) and `birdseye.restream: false` (native JSMpeg WebSocket), accessible from the top header bar, optionally as the first card in the cameras grid, or directly via deep-link / Home Assistant.
   - Real-time object overlay pills and activity border highlights.
   - **Activity Detection Overlay (PiP)**: Floating live camera PiP over the dashboard and/or screensaver when matching activity occurs, with tap-to-fullscreen and one-tap dismiss.
   - **ONVIF PTZ Controls**: Floating D-pad, zoom buttons, and preset pills in the live player for PTZ-capable cameras.
@@ -96,6 +97,7 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 | **Highlight cameras with active events** | `highlightOngoingEvents` | `true` | Highlights camera cards with an alert border and badge when an event or detection is actively in progress. |
 | **Show latest events on main screen** | `showLatestEvents` | `true` | Displays the Latest Events horizontal strip above the cameras grid on the main screen. |
 | **Latest events severity** | `latestEventsSeverity` | `Alerts & detections` | Filter the Latest Events strip to show `Alerts only`, or both `Alerts & detections`. |
+| **Show Birdseye in camera grid** | `showBirdseyeInGrid` | `false` | Display Birdseye as the first card in the cameras grid when enabled in Frigate (shows a live snapshot when `birdseye.restream: true`, or a Birdseye placeholder otherwise). |
 
 ### Events
 | Setting | Key | Default | Description |
@@ -105,7 +107,7 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 ### Fullscreen Player
 | Setting | Key | Default | Description |
 | :--- | :--- | :--- | :--- |
-| **Show stream transport badge** | `showStreamModePill` | `true` | Displays the active transport badge (`MSE`, `MJPEG`, `EXO`, `HLS`, `MP4`, `PREVIEW`) in the player header. |
+| **Show stream transport badge** | `showStreamModePill` | `true` | Displays the active transport badge (`MSE`, `JSMPEG`, `MJPEG`, `EXO`, `HLS`, `MP4`, `PREVIEW`) in the player header. |
 | **Show object bounding boxes by default** | `showObjectBoxesByDefault` | `false` | Enables object detection bounding boxes automatically in event and history playback. |
 | **Object box time offset (s)** | `bboxTimeOffsetSec` | `1.0` | Time shift in seconds (`-5.0` to `+5.0`, step `0.25`) to align bounding boxes with recorded video (typically `+1.0` to `+2.5` s depending on camera GOP and stream latency). |
 | **Mute audio by default** | `muteAudioByDefault` | `false` | Starts live streams and recorded clips muted when opening the player. |
@@ -130,7 +132,8 @@ Plugin actions can be triggered from **Kiosk Satellite gestures/shortcuts**, **H
 
 - `showExplorer`: Opens the Frigate cameras & events browser overlay.
 - `hideExplorer`: Closes the Frigate browser overlay.
-- `openCamera`: Opens a live camera stream overlay (`camera` argument or first item in `args`, e.g. `ks://plugin/kiosk-satellite-frigate/openCamera/<camera>`; falls back to the first discovered camera).
+- `openCamera`: Opens a live camera stream overlay (`camera` argument or first item in `args`, e.g. `ks://plugin/kiosk-satellite-frigate/openCamera/<camera>`; also supports `birdseye` when enabled in Frigate; falls back to the first discovered camera).
+- `openBirdseye`: Opens the Birdseye fullscreen live view directly (`ks://plugin/kiosk-satellite-frigate/openBirdseye`).
 - `hidePlayer`: Closes the active camera/event player overlay.
 - `showCameraPipOverlay`: Shows the floating PiP camera overlay above the dashboard/screensaver (`camera` or `args[0]`, e.g. `ks://plugin/kiosk-satellite-frigate/showCameraPipOverlay/<camera>`). When called programmatically with an arguments map, also supports optional `position`, `size` (`small`/`medium`/`large`/`<N>%`/`<W>x<H>`), `duration` (seconds), `layer` (`dashboard`/`top`), and `audio` (boolean) overrides.
 - `hideCameraPipOverlay`: Immediately dismisses the active PiP camera overlay.
@@ -142,10 +145,10 @@ Plugin actions can be triggered from **Kiosk Satellite gestures/shortcuts**, **H
 ### Published Entities
 - `frigate_status` *(text sensor)*: Connection status (`Connected` / `Error`).
 - `cameras` *(text sensor)*: Count and list of discovered Frigate cameras.
-- `active_camera` *(select)*: Switch the live camera overlay directly from Home Assistant (`Closed` or any discovered camera name).
-- `active_pip_camera` *(select)*: Show or dismiss a floating PiP camera overlay directly from Home Assistant (`Closed` or any discovered camera name).
+- `active_camera` *(select)*: Switch the live camera overlay directly from Home Assistant (`Closed`, `birdseye` when enabled in Frigate, or any discovered camera name).
+- `active_pip_camera` *(select)*: Show or dismiss a floating PiP camera overlay directly from Home Assistant (`Closed` or any discovered physical camera name).
 - `activity_overlay_mode` *(select)*: Enable, disable, or change the Activity PiP Overlay mode from Home Assistant (`Disabled`, `Dashboard only`, `Dashboard & screensaver`).
-- `cam_<camera_name>` *(text sensors)*: Dashboard shortcut URIs (`ks://plugin/kiosk-satellite-frigate/openCamera/<camera>`) for each camera (up to 27 cameras).
+- `cam_<camera_name>` *(text sensors)*: Dashboard shortcut URIs (`ks://plugin/kiosk-satellite-frigate/openCamera/<camera>`, plus `cam_birdseye` → `ks://plugin/kiosk-satellite-frigate/openBirdseye` when enabled) for each camera (up to 27 entries).
 
 ---
 
@@ -155,7 +158,7 @@ Plugin actions can be triggered from **Kiosk Satellite gestures/shortcuts**, **H
   - **Configured Server**: Video streams, event metadata, recordings, and snapshots are fetched directly from your configured Frigate URL.
   - **Auto-Detection Probes**: On initial startup or when no server is configured, the plugin may query Home Assistant (`config_entries/get` and `config` to discover HA's `internal_url`), probe the Home Assistant host on ports `5000` (Frigate default HTTP) and `8971` (Frigate authenticated HTTPS), and probe `http://frigate.local:5000` to automatically discover your instance.
   - **Redirects & Thumbnails**: The plugin follows HTTP redirects and absolute `thumb_path` URLs specified by Frigate review records. Authentication headers (`Authorization` and `Cookie`) are strictly restricted to the configured Frigate host and are never forwarded to third-party domains.
-  - **Cookies**: When streaming via WebView (MSE/HLS), a session cookie (`frigate_token`) is set on the Frigate domain for video playback authentication. This cookie is automatically removed when the stream closes and when the plugin is stopped.
+  - **Cookies**: When streaming via WebView (MSE/JSMpeg/HLS), a session cookie (`frigate_token`) is set on the Frigate domain for video playback authentication. This cookie is automatically removed when the stream closes and when the plugin is stopped.
 - **No External Telemetry or Analytics**: The plugin does not collect analytics or crash diagnostics and communicates only within your local network.
 - **Local Storage & Cache**:
   - Credentials and settings are stored in Kiosk Satellite's secure plugin preferences.
