@@ -57,4 +57,18 @@ public class FrigateHttpHelperTest {
         assertTrue(FrigateHttpHelper.buildAuthHeaders((String) null).isEmpty());
         assertTrue(FrigateHttpHelper.buildAuthHeaders("   ").isEmpty());
     }
+
+    @Test
+    public void testFormatThrowableChainAndSupportedProtocols() {
+        Exception root = new IllegalStateException("SSL handshake aborted");
+        Exception outer = new javax.net.ssl.SSLHandshakeException("Handshake failed");
+        outer.initCause(root);
+        String chain = FrigateHttpHelper.formatThrowableChain(outer);
+        assertTrue(chain.contains("SSLHandshakeException: Handshake failed"));
+        assertTrue(chain.contains("IllegalStateException: SSL handshake aborted"));
+
+        String[] protocols = FrigateHttpHelper.getSupportedTlsProtocols();
+        assertNotNull(protocols);
+        assertTrue(protocols.length > 0);
+    }
 }

@@ -40,6 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 
 /**
  * Lightweight, asynchronous REST API client for Frigate 0.18+.
@@ -986,6 +987,8 @@ public class FrigateApiClient {
                 return ConnectionTestResult.error(FrigateI18n.tr(null, config, "api_login_http_error", code, reason));
             } catch (Exception e) {
                 config.clearSessionToken();
+                FrigateHttpHelper.logConnectionFailureDebug(host, config, "POST /api/login",
+                        config.getFrigateUrl() + "/api/login", e);
                 return ConnectionTestResult.error(formatConnectionError(e, config));
             } finally {
                 if (conn != null) {
@@ -1068,6 +1071,8 @@ public class FrigateApiClient {
                     cameraCount, tlsLabel, authLabel);
             return ConnectionTestResult.success(summary, cameraCount);
         } catch (Exception e) {
+            FrigateHttpHelper.logConnectionFailureDebug(host, config, "GET /api/config",
+                    baseUrl + "/api/config", e);
             return ConnectionTestResult.error(formatConnectionError(e, config));
         } finally {
             if (conn != null) {
@@ -1082,9 +1087,23 @@ public class FrigateApiClient {
         while (cur != null) {
             if (cur instanceof SSLException || cur instanceof CertificateException) {
                 String detail = cur.getMessage() != null ? cur.getMessage() : cur.getClass().getSimpleName();
-                String hint = allowInsecureSsl
-                        ? ""
-                        : FrigateI18n.tr(null, config, "api_err_ssl_hint");
+                Throwable inner = cur.getCause();
+                if (inner != null && inner.getMessage() != null && !inner.getMessage().trim().isEmpty()
+                        && !detail.contains(inner.getMessage().trim())) {
+                    detail = detail + " (" + inner.getMessage().trim() + ")";
+                }
+                String lowerDetail = detail.toLowerCase(Locale.ROOT);
+                boolean looksLikeHandshake = (cur instanceof SSLHandshakeException)
+                        || lowerDetail.contains("handshake")
+                        || lowerDetail.contains("protocol");
+                String hint;
+                if (!FrigateHttpHelper.isTls13Supported() && (looksLikeHandshake || allowInsecureSsl)) {
+                    hint = FrigateI18n.tr(null, config, "api_err_ssl_tls13_hint");
+                } else if (!allowInsecureSsl) {
+                    hint = FrigateI18n.tr(null, config, "api_err_ssl_hint");
+                } else {
+                    hint = "";
+                }
                 return truncateMessage(FrigateI18n.tr(null, config, "api_err_ssl", detail, hint));
             }
             if (cur instanceof SocketTimeoutException) {

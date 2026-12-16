@@ -123,6 +123,7 @@
     <string name="api_conn_summary_singular">Connecté à Frigate — %1$d caméra, %2$s, %3$s.</string>
     <string name="api_conn_summary_plural">Connecté à Frigate — %1$d caméras, %2$s, %3$s.</string>
     <string name="api_err_ssl_hint"> Activez \'Accepter les certificats SSL non fiables\' si vous utilisez un certificat auto-signé.</string>
+    <string name="api_err_ssl_tls13_hint"> La pile TLS Android de cet appareil ne supporte pas TLS 1.3 (requis par Frigate HTTPS sur le port 8971). Utilisez Android 10+, un reverse proxy TLS 1.2, ou autorisez TLS 1.2 dans le template nginx de Frigate.</string>
     <string name="api_err_ssl">Erreur SSL/TLS : %1$s%2$s</string>
     <string name="api_err_timeout">Délai d\'attente dépassé : %1$s</string>
     <string name="api_err_unreachable">Serveur inaccessible : %1$s</string>

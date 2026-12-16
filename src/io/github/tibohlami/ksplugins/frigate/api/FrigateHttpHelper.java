@@ -3,6 +3,7 @@ package io.github.tibohlami.ksplugins.frigate.api;
 import io.github.tibohlami.ksplugins.frigate.config.FrigateConfig;
 import me.jxl.kiosk.plugins.PluginHost;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import javax.net.ssl.HostnameVerifier;
@@ -170,6 +171,68 @@ public final class FrigateHttpHelper {
         } catch (Throwable t) {
             return urlString;
         }
+    }
+
+    public static String[] getSupportedTlsProtocols() {
+        try {
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, null, null);
+            String[] protocols = sc.getSupportedSSLParameters().getProtocols();
+            return protocols != null ? protocols : new String[0];
+        } catch (Throwable ignored) {
+            return new String[0];
+        }
+    }
+
+    public static boolean isTls13Supported() {
+        for (String protocol : getSupportedTlsProtocols()) {
+            if ("TLSv1.3".equalsIgnoreCase(protocol)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static String formatThrowableChain(Throwable error) {
+        if (error == null) return "null";
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = error;
+        int depth = 0;
+        while (cur != null && depth < 6) {
+            if (depth > 0) sb.append(" -> ");
+            sb.append(cur.getClass().getSimpleName());
+            String msg = cur.getMessage();
+            if (msg != null && !msg.trim().isEmpty()) {
+                sb.append(": ").append(msg.trim());
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return sb.toString();
+    }
+
+    public static void logConnectionFailureDebug(PluginHost host, FrigateConfig config,
+                                                 String operation, String urlString, Throwable error) {
+        if (config == null || !config.isDebugLogging()) return;
+        String path = getUrlPath(urlString);
+        String scheme = "";
+        try {
+            URL u = new URL(urlString);
+            scheme = u.getProtocol();
+        } catch (Throwable ignored) {}
+        boolean isHttps = "https".equalsIgnoreCase(scheme);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Frigate: [CONN] ").append(operation).append(" ").append(path)
+                .append(" failed: ").append(formatThrowableChain(error));
+        if (isHttps) {
+            String[] protocols = getSupportedTlsProtocols();
+            sb.append(" | androidSdk=").append(android.os.Build.VERSION.SDK_INT)
+                    .append(" (").append(android.os.Build.VERSION.RELEASE).append(")")
+                    .append(" allowInsecureSsl=").append(config.isAllowInsecureSsl())
+                    .append(" tls13Supported=").append(isTls13Supported())
+                    .append(" supportedTls=").append(Arrays.toString(protocols));
+        }
+        logDebug(host, config, sb.toString());
     }
 
     public static void logDebug(PluginHost host, FrigateConfig config, String message) {
