@@ -12,7 +12,7 @@ Native Frigate NVR camera viewer with live streams, events & reviews browser, cl
 - **Cameras & Real-Time Live View**:
   - Camera grid with adaptive live snapshots (faster refresh during motion/detections) and one-tap live player launch.
   - Real-time live video/audio playback.
-  - **Birdseye Fullscreen View**: Dedicated fullscreen Birdseye player supporting both `birdseye.restream: true` (go2rtc MSE with automatic JSMpeg fallback) and `birdseye.restream: false` (native JSMpeg WebSocket), accessible from the top header bar, optionally as the first card in the cameras grid, or directly via deep-link / Home Assistant.
+  - **Birdseye Fullscreen View**: Dedicated fullscreen Birdseye player, accessible from the top header bar, optionally as the first card in the cameras grid, or directly via deep-link / Home Assistant.
   - Real-time object overlay pills and activity border highlights.
   - **Activity Detection Overlay (PiP)**: Floating live camera PiP over the dashboard and/or screensaver when matching activity occurs, with tap-to-fullscreen and one-tap dismiss.
   - **ONVIF PTZ Controls**: Floating D-pad, zoom buttons, and preset pills in the live player for PTZ-capable cameras.
