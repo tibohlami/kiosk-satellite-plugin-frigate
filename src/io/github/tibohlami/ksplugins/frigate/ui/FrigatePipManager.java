@@ -149,6 +149,7 @@ public class FrigatePipManager {
                                   final String layerOverride,
                                   final Boolean audioOverride) {
         if (host == null || host.isHeadless() || camera == null || camera.trim().isEmpty()) return;
+        if (config != null && !config.isCameraAllowed(camera)) return;
         mainHandler.post(() -> {
             if (host == null || host.isHeadless()) return;
             if (suppressed) {
@@ -399,6 +400,7 @@ public class FrigatePipManager {
         Map<String, CameraSummary> summaries = new LinkedHashMap<>();
         for (ActiveEvent ev : activeEventsById.values()) {
             if (dismissedIds.contains(ev.id)) continue;
+            if (!config.isCameraAllowed(ev.camera)) continue;
             if (!camFilter.isEmpty() && !camFilter.contains(ev.camera)) continue;
             boolean isAlert = "alert".equalsIgnoreCase(ev.severity) || alertCameras.contains(ev.camera);
             if (alertsOnly && !isAlert) continue;

@@ -165,7 +165,8 @@ public class FrigateEventsRepository {
             dayCounts.put(ds.day, (prev != null ? prev : 0) + ds.count);
         }
         if ((selectedCameras == null || selectedCameras.isEmpty())
-                && (selectedLabels == null || selectedLabels.isEmpty())) {
+                && (selectedLabels == null || selectedLabels.isEmpty())
+                && (apiClient == null || !apiClient.hasGlobalCameraFilter())) {
             for (DaySummary rs : availableReviewDaySummaries) {
                 if (!dayCounts.containsKey(rs.day) && rs.count > 0) {
                     dayCounts.put(rs.day, rs.count);

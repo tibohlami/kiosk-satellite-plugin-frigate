@@ -45,6 +45,7 @@
     <string name="explorer_error_loading">⚠️ Erreur de chargement : %1$s</string>
     <string name="explorer_no_events_filter">Aucun événement détecté pour ce filtre.</string>
     <string name="explorer_searching_cameras">Recherche des caméras Frigate…</string>
+    <string name="explorer_no_cameras_filter">Aucune caméra ne correspond au filtre configuré.</string>
     <string name="camera_btn_events">Événements</string>
     <string name="camera_btn_live">Direct</string>
 

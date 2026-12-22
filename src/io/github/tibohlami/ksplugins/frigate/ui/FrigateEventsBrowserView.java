@@ -283,9 +283,12 @@ public class FrigateEventsBrowserView {
                 if (cam.getName() != null) validNames.add(cam.getName());
             }
         }
-        selectedCameras.retainAll(validNames);
+        boolean selectionPruned = selectedCameras.retainAll(validNames);
         if (rootView != null) {
             rebuildFilterChips();
+            if (selectionPruned && rootView.getVisibility() == View.VISIBLE) {
+                reloadFromTop();
+            }
         }
     }
 

@@ -136,9 +136,16 @@ final class FrigateJsonParser {
     }
 
     static List<String> parseTrackedLabelsFromConfig(String response) throws Exception {
+        return parseTrackedLabelsFromConfig(response, null);
+    }
+
+    static List<String> parseTrackedLabelsFromConfig(String response, Set<String> includedCameras) throws Exception {
         JSONObject cfg = new JSONObject(response);
         Set<String> labels = new LinkedHashSet<>();
-        collectTrackedLabels(cfg.optJSONObject("objects"), labels);
+        boolean filterActive = includedCameras != null && !includedCameras.isEmpty();
+        if (!filterActive) {
+            collectTrackedLabels(cfg.optJSONObject("objects"), labels);
+        }
 
         JSONObject camerasObj = cfg.optJSONObject("cameras");
         if (camerasObj != null) {
@@ -146,13 +153,27 @@ final class FrigateJsonParser {
             while (keys.hasNext()) {
                 String camName = keys.next();
                 if (FrigateApiClient.isVirtualReplayCamera(camName)) continue;
+                if (filterActive && !containsIgnoreCase(includedCameras, camName)) continue;
                 JSONObject camCfg = camerasObj.optJSONObject(camName);
                 if (camCfg != null) {
                     collectTrackedLabels(camCfg.optJSONObject("objects"), labels);
                 }
             }
         }
+        if (filterActive && labels.isEmpty()) {
+            collectTrackedLabels(cfg.optJSONObject("objects"), labels);
+        }
         return new ArrayList<>(labels);
+    }
+
+    private static boolean containsIgnoreCase(Set<String> set, String target) {
+        if (set == null || target == null) return false;
+        for (String item : set) {
+            if (item != null && item.equalsIgnoreCase(target)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static BirdseyeInfo parseBirdseyeFromConfig(String response) throws Exception {

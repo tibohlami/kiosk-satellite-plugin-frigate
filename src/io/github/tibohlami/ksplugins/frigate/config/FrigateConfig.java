@@ -1,5 +1,6 @@
 package io.github.tibohlami.ksplugins.frigate.config;
 
+import io.github.tibohlami.ksplugins.frigate.model.BirdseyeInfo;
 import me.jxl.kiosk.plugins.PluginHost;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -35,6 +36,7 @@ public class FrigateConfig {
     public static final String KEY_MUTE_AUDIO_BY_DEFAULT = "muteAudioByDefault";
     public static final String KEY_DEBUG_LOGGING = "debugLogging";
     public static final String KEY_LANGUAGE = "language";
+    public static final String KEY_INCLUDED_CAMERAS = "includedCameras";
     public static final String KEY_PIP_DISPLAY_MODE = "pipDisplayMode";
     public static final String KEY_PIP_CAMERAS = "pipCameras";
     public static final String KEY_PIP_SEVERITY = "pipSeverity";
@@ -254,6 +256,29 @@ public class FrigateConfig {
 
     public synchronized boolean isDebugLogging() {
         return getBooleanSetting(KEY_DEBUG_LOGGING, DEFAULT_DEBUG_LOGGING);
+    }
+
+    public synchronized Set<String> getIncludedCameras() {
+        return extractListFieldSet(settings.get(KEY_INCLUDED_CAMERAS), "camera", false);
+    }
+
+    /**
+     * Returns true if {@code cameraName} is permitted by the global {@code includedCameras} filter
+     * (or if no global filter is configured). Birdseye is controlled separately by Frigate's config.
+     */
+    public synchronized boolean isCameraAllowed(String cameraName) {
+        if (cameraName == null) return false;
+        String clean = cameraName.trim();
+        if (clean.isEmpty()) return false;
+        if (BirdseyeInfo.isBirdseyeCamera(clean)) return true;
+        Set<String> included = getIncludedCameras();
+        if (included.isEmpty()) return true;
+        for (String allowed : included) {
+            if (allowed.equalsIgnoreCase(clean)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public synchronized String getPipDisplayMode() {

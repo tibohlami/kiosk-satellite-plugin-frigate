@@ -45,6 +45,7 @@
     <string name="explorer_error_loading">⚠️ Loading error: %1$s</string>
     <string name="explorer_no_events_filter">No events detected for this filter.</string>
     <string name="explorer_searching_cameras">Searching for Frigate cameras…</string>
+    <string name="explorer_no_cameras_filter">No cameras match the configured filter.</string>
     <string name="camera_btn_events">Events</string>
     <string name="camera_btn_live">Live</string>
 

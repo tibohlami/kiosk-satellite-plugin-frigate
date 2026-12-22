@@ -90,6 +90,22 @@
       "description": "Enable verbose debug logging for plugin operations in Kiosk Satellite application log"
     },
     {
+      "key": "includedCameras",
+      "group": "General",
+      "type": "list",
+      "title": "Included cameras",
+      "default": [],
+      "description": "Only include these cameras across the plugin (camera grid, events, PiP, and Home Assistant entities). Leave empty to include all cameras.",
+      "fields": [
+        {
+          "key": "camera",
+          "type": "string",
+          "title": "Camera",
+          "choices": "plugin"
+        }
+      ]
+    },
+    {
       "key": "highlightOngoingEvents",
       "group": "Main screen",
       "type": "boolean",

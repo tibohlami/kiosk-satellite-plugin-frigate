@@ -103,6 +103,7 @@ public class FrigateExplorerOverlay {
     private int currentCameraCardHeight = 0;
     private BirdseyeInfo birdseyeInfo = BirdseyeInfo.DISABLED;
     private boolean birdseyeCardRendered = false;
+    private boolean camerasLoadedOnce = false;
     private final List<FrigateCamera> discoveredCameras = new ArrayList<>();
     private final List<FrigateEvent> loadedEvents = new ArrayList<>();
     private final Map<String, ImageView> cameraPreviewMap = new LinkedHashMap<>();
@@ -733,8 +734,12 @@ public class FrigateExplorerOverlay {
             @Override
             public void onSuccess(List<FrigateCamera> cameras) {
                 mainHandler.post(() -> {
+                    if (isDestroyed) return;
+                    camerasLoadedOnce = true;
                     discoveredCameras.clear();
-                    discoveredCameras.addAll(cameras);
+                    if (cameras != null) {
+                        discoveredCameras.addAll(cameras);
+                    }
                     renderCamerasGrid();
                     if (eventsBrowser != null) {
                         eventsBrowser.setCameras(discoveredCameras);
@@ -844,6 +849,26 @@ public class FrigateExplorerOverlay {
             renderCamerasGrid();
             if (homeScrollView != null) {
                 homeScrollView.requestLayout();
+            }
+        });
+    }
+
+    public void onIncludedCamerasSettingChanged() {
+        mainHandler.post(() -> {
+            if (isDestroyed) return;
+            activeMotionCameras.clear();
+            activeEventsById.clear();
+            activeReviewSeverityById.clear();
+            activeReviewCamById.clear();
+            lastSnapshotRequestMs.clear();
+            loadCameras(false);
+            if (shouldShowLatestEvents()) {
+                loadedEvents.clear();
+                renderRecentEvents();
+                loadEvents(false);
+            }
+            if (eventsBrowser != null) {
+                eventsBrowser.refresh();
             }
         });
     }
@@ -1175,7 +1200,10 @@ public class FrigateExplorerOverlay {
         if (totalCards == 0) {
             currentCameraCardHeight = 0;
             TextView emptyText = new TextView(context);
-            emptyText.setText(tr("explorer_searching_cameras"));
+            boolean hasFilter = config != null && !config.getIncludedCameras().isEmpty();
+            emptyText.setText(camerasLoadedOnce && hasFilter
+                    ? tr("explorer_no_cameras_filter")
+                    : tr("explorer_searching_cameras"));
             emptyText.setTextSize(sp(14));
             emptyText.setTextColor(Color.parseColor("#64748B"));
             camerasGridContainer.addView(emptyText);
@@ -1748,6 +1776,7 @@ public class FrigateExplorerOverlay {
             @Override
             public void onFrigateMotionMessage(String camera, boolean active) {
                 if (isDestroyed || camera == null || camera.isEmpty()) return;
+                if (config != null && !config.isCameraAllowed(camera)) return;
                 if (active) {
                     if (activeMotionCameras.add(camera)) {
                         refreshCameraSnapshotIfDue(camera);
@@ -1765,6 +1794,7 @@ public class FrigateExplorerOverlay {
         String id = obj.optString("id", "");
         String cam = obj.optString("camera", "");
         if (id.isEmpty() || cam.isEmpty()) return;
+        if (config != null && !config.isCameraAllowed(cam)) return;
 
         boolean ended = "end".equalsIgnoreCase(type)
                 || obj.optBoolean("false_positive", false)
@@ -1794,6 +1824,7 @@ public class FrigateExplorerOverlay {
         String revId = obj.optString("id", "");
         String cam = obj.optString("camera", "");
         if (revId.isEmpty() || cam.isEmpty()) return;
+        if (config != null && !config.isCameraAllowed(cam)) return;
 
         boolean ended = "end".equalsIgnoreCase(type)
                 || (!obj.isNull("end_time") && obj.optDouble("end_time", 0) > 0);

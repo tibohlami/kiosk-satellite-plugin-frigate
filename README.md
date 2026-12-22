@@ -89,6 +89,7 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 | **Language** | `language` | `Default` | UI language (`Default` uses the tablet's default locale). |
 | **UI Scale Factor** | `uiScaleFactor` | `1.0` | Additional scaling multiplier (`0.5`–`3.0`, step `0.05`) applied on top of Kiosk Satellite's global UI scale. |
 | **Debug logging** | `debugLogging` | `false` | Enables verbose debug logging for plugin operations in Kiosk Satellite application log. |
+| **Included cameras** | `includedCameras` | `[]` | Only include these cameras across the plugin (camera grid, events, PiP, and Home Assistant entities). Leave empty to include all cameras. |
 | **Frigate Explorer** *(button)* | `openExplorer` | — | Opens the Frigate Explorer panel on the kiosk. |
 
 ### Main screen

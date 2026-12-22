@@ -80,6 +80,107 @@ public class FrigateApiClient {
         this.host = host;
     }
 
+    public boolean hasGlobalCameraFilter() {
+        return config != null && !config.getIncludedCameras().isEmpty();
+    }
+
+    /**
+     * Combines an optional caller-supplied camera CSV filter with the global {@code includedCameras}
+     * setting. Returns {@code ""} for unfiltered queries, a non-empty CSV for filtered queries,
+     * or {@code null} if the requested cameras have no overlap with {@code includedCameras}.
+     */
+    static String resolveEffectiveCameraFilter(String requestedCameraCsv, Set<String> includedCameras) {
+        boolean hasGlobal = includedCameras != null && !includedCameras.isEmpty();
+        List<String> requested = new ArrayList<>();
+        if (requestedCameraCsv != null) {
+            for (String part : requestedCameraCsv.split(",")) {
+                String trimmed = part.trim();
+                if (!trimmed.isEmpty() && !"all".equalsIgnoreCase(trimmed)) {
+                    requested.add(trimmed);
+                }
+            }
+        }
+        if (!hasGlobal) {
+            return joinRawCsv(requested);
+        }
+        if (requested.isEmpty()) {
+            return joinRawCsv(includedCameras);
+        }
+        List<String> intersection = new ArrayList<>();
+        for (String req : requested) {
+            for (String allowed : includedCameras) {
+                if (allowed != null && allowed.equalsIgnoreCase(req)) {
+                    intersection.add(req);
+                    break;
+                }
+            }
+        }
+        if (intersection.isEmpty()) {
+            return null;
+        }
+        return joinRawCsv(intersection);
+    }
+
+    private static String joinRawCsv(Iterable<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : items) {
+            if (item == null) continue;
+            String trimmed = item.trim();
+            if (trimmed.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(",");
+            sb.append(trimmed);
+        }
+        return sb.toString();
+    }
+
+    private List<FrigateCamera> filterAllowedCameras(List<FrigateCamera> cameras) {
+        if (cameras == null || cameras.isEmpty()) return Collections.emptyList();
+        if (!hasGlobalCameraFilter()) return cameras;
+        List<FrigateCamera> out = new ArrayList<>(cameras.size());
+        for (FrigateCamera cam : cameras) {
+            if (cam != null && config.isCameraAllowed(cam.getName())) {
+                out.add(cam);
+            }
+        }
+        return out;
+    }
+
+    private List<FrigateEvent> filterAllowedEvents(List<FrigateEvent> events) {
+        if (events == null || events.isEmpty()) return Collections.emptyList();
+        if (!hasGlobalCameraFilter()) return events;
+        List<FrigateEvent> out = new ArrayList<>(events.size());
+        for (FrigateEvent ev : events) {
+            if (ev != null && config.isCameraAllowed(ev.getCamera())) {
+                out.add(ev);
+            }
+        }
+        return out;
+    }
+
+    private List<ReviewSegment> filterAllowedReviews(List<ReviewSegment> reviews) {
+        if (reviews == null || reviews.isEmpty()) return Collections.emptyList();
+        if (!hasGlobalCameraFilter()) return reviews;
+        List<ReviewSegment> out = new ArrayList<>(reviews.size());
+        for (ReviewSegment rev : reviews) {
+            if (rev != null && config.isCameraAllowed(rev.camera)) {
+                out.add(rev);
+            }
+        }
+        return out;
+    }
+
+    private List<DaySummary> filterAllowedDaySummaries(List<DaySummary> summaries) {
+        if (summaries == null || summaries.isEmpty()) return Collections.emptyList();
+        if (!hasGlobalCameraFilter()) return summaries;
+        List<DaySummary> out = new ArrayList<>(summaries.size());
+        for (DaySummary ds : summaries) {
+            if (ds != null && config.isCameraAllowed(ds.camera)) {
+                out.add(ds);
+            }
+        }
+        return out;
+    }
+
     private static String joinEncodedCsv(String rawCsvOrSingle) throws Exception {
         if (rawCsvOrSingle == null) return "";
         String[] parts = rawCsvOrSingle.split(",");
@@ -196,32 +297,12 @@ public class FrigateApiClient {
                 try {
                     String response = getConfigJson(false);
                     if (isShutdown) return;
+                    Set<String> included = (config != null) ? config.getIncludedCameras() : Collections.emptySet();
+                    List<String> parsed = FrigateJsonParser.parseTrackedLabelsFromConfig(response, included);
                     java.util.Set<String> labels = new java.util.LinkedHashSet<>();
-                    JSONObject root = new JSONObject(response);
-                    JSONObject globalObjects = root.optJSONObject("objects");
-                    if (globalObjects != null) {
-                        JSONArray track = globalObjects.optJSONArray("track");
-                        if (track != null) {
-                            for (int i = 0; i < track.length(); i++) {
-                                String lbl = track.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
-                                if (!lbl.isEmpty()) labels.add(lbl);
-                            }
-                        }
-                    }
-                    JSONObject cameras = root.optJSONObject("cameras");
-                    if (cameras != null) {
-                        java.util.Iterator<String> keys = cameras.keys();
-                        while (keys.hasNext()) {
-                            JSONObject camObj = cameras.optJSONObject(keys.next());
-                            JSONObject camObjects = camObj != null ? camObj.optJSONObject("objects") : null;
-                            JSONArray camTrack = camObjects != null ? camObjects.optJSONArray("track") : null;
-                            if (camTrack != null) {
-                                for (int i = 0; i < camTrack.length(); i++) {
-                                    String lbl = camTrack.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
-                                    if (!lbl.isEmpty()) labels.add(lbl);
-                                }
-                            }
-                        }
+                    for (String lbl : parsed) {
+                        String norm = lbl.trim().toLowerCase(Locale.ROOT);
+                        if (!norm.isEmpty()) labels.add(norm);
                     }
                     callback.onSuccess(new java.util.ArrayList<>(labels));
                 } catch (Throwable e) {
@@ -344,13 +425,19 @@ public class FrigateApiClient {
                                             long afterSeconds, long beforeSeconds, int limit,
                                             Callback<List<ReviewSegment>> callback) {
         if (isShutdown || executor.isShutdown()) return;
+        final String effectiveCamera = resolveEffectiveCameraFilter(
+                camera, config != null ? config.getIncludedCameras() : Collections.emptySet());
+        if (effectiveCamera == null) {
+            callback.onSuccess(Collections.emptyList());
+            return;
+        }
         try {
             executor.execute(() -> {
                 if (isShutdown) return;
                 try {
                     StringBuilder url = new StringBuilder(config.getFrigateUrl())
                             .append("/api/review?limit=").append(Math.max(1, limit));
-                    String camCsv = joinEncodedCsv(camera);
+                    String camCsv = joinEncodedCsv(effectiveCamera);
                     if (!camCsv.isEmpty()) {
                         url.append("&cameras=").append(camCsv);
                     }
@@ -370,7 +457,7 @@ public class FrigateApiClient {
                     String response = executeGet(url.toString());
                     if (isShutdown) return;
                     long fallbackEnd = (beforeSeconds > 0L) ? beforeSeconds : (System.currentTimeMillis() / 1000L);
-                    callback.onSuccess(FrigateJsonParser.parseReviewSegments(response, fallbackEnd));
+                    callback.onSuccess(filterAllowedReviews(FrigateJsonParser.parseReviewSegments(response, fallbackEnd)));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
@@ -485,10 +572,16 @@ public class FrigateApiClient {
     public void fetchEventsFiltered(String camera, String label, long afterSeconds, long beforeSeconds,
                                     int limit, Callback<List<FrigateEvent>> callback) {
         if (isShutdown || executor.isShutdown()) return;
+        final String effectiveCamera = resolveEffectiveCameraFilter(
+                camera, config != null ? config.getIncludedCameras() : Collections.emptySet());
+        if (effectiveCamera == null) {
+            callback.onSuccess(Collections.emptyList());
+            return;
+        }
         try {
             StringBuilder urlBuilder = new StringBuilder(config.getFrigateUrl());
             urlBuilder.append("/api/events?limit=").append(limit > 0 ? limit : config.getMaxEvents());
-            String camCsv = joinEncodedCsv(camera);
+            String camCsv = joinEncodedCsv(effectiveCamera);
             if (!camCsv.isEmpty()) {
                 urlBuilder.append("&cameras=").append(camCsv);
             }
@@ -542,11 +635,18 @@ public class FrigateApiClient {
      */
     public void fetchInProgressEvents(String camera, Callback<List<FrigateEvent>> callback) {
         if (isShutdown || executor.isShutdown()) return;
+        final String effectiveCamera = resolveEffectiveCameraFilter(
+                camera, config != null ? config.getIncludedCameras() : Collections.emptySet());
+        if (effectiveCamera == null) {
+            callback.onSuccess(Collections.emptyList());
+            return;
+        }
         try {
             StringBuilder url = new StringBuilder(config.getFrigateUrl())
                     .append("/api/events?in_progress=1&limit=50");
-            if (camera != null && !camera.trim().isEmpty()) {
-                url.append("&camera=").append(URLEncoder.encode(camera.trim(), "UTF-8"));
+            String camCsv = joinEncodedCsv(effectiveCamera);
+            if (!camCsv.isEmpty()) {
+                url.append("&cameras=").append(camCsv);
             }
             fetchEventsInternal(url.toString(), new Callback<List<FrigateEvent>>() {
                 @Override
@@ -556,7 +656,7 @@ public class FrigateApiClient {
                         callback.onSuccess(Collections.emptyList());
                         return;
                     }
-                    fetchReviewSegmentsFiltered(camera, null, null, 0L, 0L, 25, new Callback<List<ReviewSegment>>() {
+                    fetchReviewSegmentsFiltered(effectiveCamera, null, null, 0L, 0L, 25, new Callback<List<ReviewSegment>>() {
                         @Override
                         public void onSuccess(List<ReviewSegment> reviews) {
                             if (isShutdown) return;
@@ -622,7 +722,7 @@ public class FrigateApiClient {
                 try {
                     String response = executeGet(url);
                     if (isShutdown) return;
-                    callback.onSuccess(FrigateJsonParser.parseEvents(response));
+                    callback.onSuccess(filterAllowedEvents(FrigateJsonParser.parseEvents(response)));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
@@ -643,9 +743,10 @@ public class FrigateApiClient {
     }
 
     /**
-     * Discovers all cameras configured in Frigate by querying /api/stats.
+     * Discovers all cameras configured in Frigate by querying /api/stats without applying
+     * the global {@code includedCameras} filter (used for populating settings choices).
      */
-    public void fetchCameras(Callback<List<FrigateCamera>> callback) {
+    public void fetchAllCameras(Callback<List<FrigateCamera>> callback) {
         if (isShutdown || executor.isShutdown()) return;
         try {
             executor.execute(() -> {
@@ -664,6 +765,27 @@ public class FrigateApiClient {
     }
 
     /**
+     * Discovers cameras configured in Frigate, filtered by {@code includedCameras} when set.
+     */
+    public void fetchCameras(Callback<List<FrigateCamera>> callback) {
+        fetchAllCameras(new Callback<List<FrigateCamera>>() {
+            @Override
+            public void onSuccess(List<FrigateCamera> cameras) {
+                if (!isShutdown && callback != null) {
+                    callback.onSuccess(filterAllowedCameras(cameras));
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                if (!isShutdown && callback != null) {
+                    callback.onError(error);
+                }
+            }
+        });
+    }
+
+    /**
      * Fetches distinct tracked object labels configured across active Frigate cameras via /api/config.
      */
     public void fetchTrackedLabels(Callback<List<String>> callback) {
@@ -674,7 +796,8 @@ public class FrigateApiClient {
                 try {
                     String response = getConfigJson(false);
                     if (isShutdown) return;
-                    callback.onSuccess(FrigateJsonParser.parseTrackedLabelsFromConfig(response));
+                    Set<String> included = (config != null) ? config.getIncludedCameras() : Collections.emptySet();
+                    callback.onSuccess(FrigateJsonParser.parseTrackedLabelsFromConfig(response, included));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
@@ -776,7 +899,7 @@ public class FrigateApiClient {
                             + URLEncoder.encode(tzId, "UTF-8");
                     String response = executeGet(url);
                     if (isShutdown) return;
-                    callback.onSuccess(FrigateJsonParser.parseEventsSummary(response));
+                    callback.onSuccess(filterAllowedDaySummaries(FrigateJsonParser.parseEventsSummary(response)));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
