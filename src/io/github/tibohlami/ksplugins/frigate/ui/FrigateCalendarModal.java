@@ -35,6 +35,8 @@ public class FrigateCalendarModal {
     private final SimpleDateFormat dayKeyFmt;
 
     private FrameLayout calendarModalOverlay;
+    private Map<String, Integer> activeDayCounts;
+    private Runnable activeRenderMonth;
 
     public FrigateCalendarModal(Context context, KsTheme theme, FrigateConfig config, SimpleDateFormat dayKeyFmt) {
         this.context = context;
@@ -80,6 +82,7 @@ public class FrigateCalendarModal {
                      DaySelectionListener listener) {
         if (rootView == null) return;
         close(rootView);
+        this.activeDayCounts = dayCounts;
 
         final Calendar todayCal = Calendar.getInstance();
         todayCal.set(Calendar.HOUR_OF_DAY, 0);
@@ -220,7 +223,7 @@ public class FrigateCalendarModal {
                         final boolean isFuture = cursor.after(todayCal);
                         final boolean isToday = cellKey.equals(todayKey);
                         final boolean isSelected = cellKey.equals(pendingDayRef[0]);
-                        final int evCount = (dayCounts != null && dayCounts.containsKey(cellKey)) ? dayCounts.get(cellKey) : 0;
+                        final int evCount = (activeDayCounts != null && activeDayCounts.containsKey(cellKey)) ? activeDayCounts.get(cellKey) : 0;
 
                         LinearLayout cell = new LinearLayout(context);
                         cell.setOrientation(LinearLayout.VERTICAL);
@@ -302,6 +305,7 @@ public class FrigateCalendarModal {
             displayMonth.add(Calendar.MONTH, 1);
             renderMonth.run();
         });
+        this.activeRenderMonth = renderMonth;
         renderMonth.run();
 
         // Action footer with generous spacing between buttons
@@ -355,11 +359,24 @@ public class FrigateCalendarModal {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    public boolean isShowing() {
+        return calendarModalOverlay != null;
+    }
+
+    public void updateDayCounts(Map<String, Integer> newDayCounts) {
+        this.activeDayCounts = newDayCounts;
+        if (calendarModalOverlay != null && activeRenderMonth != null) {
+            activeRenderMonth.run();
+        }
+    }
+
     public void close(FrameLayout rootView) {
         if (calendarModalOverlay != null && rootView != null) {
             rootView.removeView(calendarModalOverlay);
             calendarModalOverlay = null;
         }
+        activeRenderMonth = null;
+        activeDayCounts = null;
     }
 
     private TextView buildCalendarNavButton(String symbol) {

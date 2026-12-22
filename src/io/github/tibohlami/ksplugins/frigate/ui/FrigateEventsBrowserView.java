@@ -165,7 +165,10 @@ public class FrigateEventsBrowserView {
 
                     @Override
                     public void onDaySummariesUpdated() {
-                        if (!isDestroyed) rebuildFilterChips();
+                        if (!isDestroyed && calendarModal != null && calendarModal.isShowing()) {
+                            calendarModal.updateDayCounts(
+                                    repository.computeFilteredDayCounts(selectedCameras, selectedLabels));
+                        }
                     }
 
                     @Override
@@ -272,8 +275,6 @@ public class FrigateEventsBrowserView {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         rebuildFilterChips();
-        repository.fetchConfiguredLabels();
-        repository.fetchDaySummaries();
         return rootView;
     }
 
@@ -344,7 +345,6 @@ public class FrigateEventsBrowserView {
     public void refresh() {
         if (isDestroyed || rootView == null) return;
         repository.fetchConfiguredLabels();
-        repository.fetchDaySummaries();
         reloadFromTop();
     }
 
@@ -513,6 +513,7 @@ public class FrigateEventsBrowserView {
                 : (System.currentTimeMillis() / 1000L);
         Map<String, Integer> dayCounts = repository.computeFilteredDayCounts(selectedCameras, selectedLabels);
         calendarModal.show(rootView, selectedDayKey, cursorEpoch, dayCounts, this::selectDay);
+        repository.fetchDaySummaries();
     }
 
     private void addFilterGroupTitle(LinearLayout parent, String text) {
@@ -1309,7 +1310,7 @@ public class FrigateEventsBrowserView {
             return;
         }
         int scrollY = eventsScrollView.getScrollY();
-        int buffer = Math.round(scrollHeight * 1.5f); // 1.5 screen buffer above and below
+        int buffer = Math.round(scrollHeight * 0.5f); // 0.5 screen buffer above and below to limit initial thumbnail burst
         int minVisibleY = Math.max(0, scrollY - buffer);
         int maxVisibleY = scrollY + scrollHeight + buffer;
 

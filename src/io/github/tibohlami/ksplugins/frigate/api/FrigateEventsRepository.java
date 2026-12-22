@@ -64,6 +64,9 @@ public class FrigateEventsRepository {
     private final List<RecordingSegment> loadedRecordings = new ArrayList<>();
     private final List<long[]> loadedRecordingRanges = new ArrayList<>();
     private boolean recordingsLoading = false;
+    private boolean labelsInFlight = false;
+    private boolean eventsSummaryInFlight = false;
+    private boolean reviewSummaryInFlight = false;
 
     private int activeQuerySeq = 0;
     private boolean isLoadingPage = false;
@@ -102,58 +105,67 @@ public class FrigateEventsRepository {
     }
 
     public void fetchConfiguredLabels() {
+        if (isDestroyed || labelsInFlight) return;
+        labelsInFlight = true;
         apiClient.fetchTrackedLabels(new FrigateApiClient.Callback<List<String>>() {
             @Override
             public void onSuccess(List<String> result) {
-                if (isDestroyed || result == null || result.isEmpty()) return;
                 mainHandler.post(() -> {
-                    if (isDestroyed) return;
+                    labelsInFlight = false;
+                    if (isDestroyed || result == null || result.isEmpty()) return;
                     listener.onTrackedLabelsLoaded(result);
                 });
             }
 
             @Override
             public void onError(Exception e) {
-                // Non-critical; labels from events remain available
+                mainHandler.post(() -> labelsInFlight = false);
             }
         });
     }
 
     public void fetchDaySummaries() {
-        apiClient.fetchEventsSummary(new FrigateApiClient.Callback<List<DaySummary>>() {
-            @Override
-            public void onSuccess(List<DaySummary> result) {
-                if (isDestroyed || result == null) return;
-                mainHandler.post(() -> {
-                    if (isDestroyed) return;
-                    availableDaySummaries.clear();
-                    availableDaySummaries.addAll(result);
-                    listener.onDaySummariesUpdated();
-                });
-            }
+        if (isDestroyed) return;
+        if (!eventsSummaryInFlight) {
+            eventsSummaryInFlight = true;
+            apiClient.fetchEventsSummary(new FrigateApiClient.Callback<List<DaySummary>>() {
+                @Override
+                public void onSuccess(List<DaySummary> result) {
+                    mainHandler.post(() -> {
+                        eventsSummaryInFlight = false;
+                        if (isDestroyed || result == null) return;
+                        availableDaySummaries.clear();
+                        availableDaySummaries.addAll(result);
+                        listener.onDaySummariesUpdated();
+                    });
+                }
 
-            @Override
-            public void onError(Exception e) {
-                // Non-critical; calendar & day chips remain usable
-            }
-        });
-        apiClient.fetchReviewSummary(new FrigateApiClient.Callback<List<DaySummary>>() {
-            @Override
-            public void onSuccess(List<DaySummary> result) {
-                if (isDestroyed || result == null) return;
-                mainHandler.post(() -> {
-                    if (isDestroyed) return;
-                    availableReviewDaySummaries.clear();
-                    availableReviewDaySummaries.addAll(result);
-                    listener.onDaySummariesUpdated();
-                });
-            }
+                @Override
+                public void onError(Exception e) {
+                    mainHandler.post(() -> eventsSummaryInFlight = false);
+                }
+            });
+        }
+        if (!reviewSummaryInFlight) {
+            reviewSummaryInFlight = true;
+            apiClient.fetchReviewSummary(new FrigateApiClient.Callback<List<DaySummary>>() {
+                @Override
+                public void onSuccess(List<DaySummary> result) {
+                    mainHandler.post(() -> {
+                        reviewSummaryInFlight = false;
+                        if (isDestroyed || result == null) return;
+                        availableReviewDaySummaries.clear();
+                        availableReviewDaySummaries.addAll(result);
+                        listener.onDaySummariesUpdated();
+                    });
+                }
 
-            @Override
-            public void onError(Exception e) {
-                // Non-critical on older Frigate versions without /api/review/summary
-            }
-        });
+                @Override
+                public void onError(Exception e) {
+                    mainHandler.post(() -> reviewSummaryInFlight = false);
+                }
+            });
+        }
     }
 
     public Map<String, Integer> computeFilteredDayCounts(Set<String> selectedCameras, Set<String> selectedLabels) {

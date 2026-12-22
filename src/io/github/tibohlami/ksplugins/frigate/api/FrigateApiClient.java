@@ -54,17 +54,25 @@ public class FrigateApiClient {
     }
 
     private static final long CONFIG_CACHE_TTL_MS = 15_000L;
+    private static final long SUMMARY_CACHE_TTL_MS = 300_000L;
 
     private final FrigateConfig config;
     private PluginHost host;
     private final ExecutorService executor;
     private final Object loginLock = new Object();
     private final Object configFetchLock = new Object();
+    private final Object summaryCacheLock = new Object();
     private volatile boolean isShutdown = false;
     private volatile BirdseyeInfo cachedBirdseyeInfo = null;
     private String cachedConfigJson = null;
     private String cachedConfigUrl = null;
     private long cachedConfigAtMs = 0L;
+    private List<DaySummary> cachedEventsSummary = null;
+    private String cachedEventsSummaryKey = null;
+    private long cachedEventsSummaryAtMs = 0L;
+    private List<DaySummary> cachedReviewSummary = null;
+    private String cachedReviewSummaryKey = null;
+    private long cachedReviewSummaryAtMs = 0L;
 
     public FrigateApiClient(FrigateConfig config) {
         this(config, null);
@@ -826,6 +834,14 @@ public class FrigateApiClient {
             cachedConfigUrl = null;
             cachedConfigAtMs = 0L;
         }
+        synchronized (summaryCacheLock) {
+            cachedEventsSummary = null;
+            cachedEventsSummaryKey = null;
+            cachedEventsSummaryAtMs = 0L;
+            cachedReviewSummary = null;
+            cachedReviewSummaryKey = null;
+            cachedReviewSummaryAtMs = 0L;
+        }
     }
 
     private String getConfigJson(boolean forceRefresh) throws Exception {
@@ -886,20 +902,47 @@ public class FrigateApiClient {
     }
 
     /**
-     * Fetches daily event counts across all retained days via {@code /api/events/summary}.
+     * Fetches daily event counts across all retained days via {@code /api/events/summary}
+     * (cached in memory for 5 minutes to avoid repeated full-table SQLite scans on Frigate).
      */
     public void fetchEventsSummary(Callback<List<DaySummary>> callback) {
         if (isShutdown || executor.isShutdown()) return;
+        final String baseUrl = config.getFrigateUrl();
+        final String tzId = TimeZone.getDefault().getID();
+        final String cacheKey = baseUrl + "|" + tzId;
+        synchronized (summaryCacheLock) {
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (cachedEventsSummary != null
+                    && cacheKey.equals(cachedEventsSummaryKey)
+                    && (nowMs - cachedEventsSummaryAtMs) < SUMMARY_CACHE_TTL_MS) {
+                callback.onSuccess(filterAllowedDaySummaries(new ArrayList<>(cachedEventsSummary)));
+                return;
+            }
+        }
         try {
             executor.execute(() -> {
                 if (isShutdown) return;
                 try {
-                    String tzId = TimeZone.getDefault().getID();
-                    String url = config.getFrigateUrl() + "/api/events/summary?timezone="
-                            + URLEncoder.encode(tzId, "UTF-8");
-                    String response = executeGet(url);
+                    List<DaySummary> parsed;
+                    synchronized (summaryCacheLock) {
+                        long nowMs = android.os.SystemClock.elapsedRealtime();
+                        if (cachedEventsSummary != null
+                                && cacheKey.equals(cachedEventsSummaryKey)
+                                && (nowMs - cachedEventsSummaryAtMs) < SUMMARY_CACHE_TTL_MS) {
+                            parsed = new ArrayList<>(cachedEventsSummary);
+                        } else {
+                            String url = baseUrl + "/api/events/summary?timezone="
+                                    + URLEncoder.encode(tzId, "UTF-8");
+                            String response = executeGet(url);
+                            if (isShutdown) return;
+                            parsed = FrigateJsonParser.parseEventsSummary(response);
+                            cachedEventsSummary = new ArrayList<>(parsed);
+                            cachedEventsSummaryKey = cacheKey;
+                            cachedEventsSummaryAtMs = android.os.SystemClock.elapsedRealtime();
+                        }
+                    }
                     if (isShutdown) return;
-                    callback.onSuccess(filterAllowedDaySummaries(FrigateJsonParser.parseEventsSummary(response)));
+                    callback.onSuccess(filterAllowedDaySummaries(parsed));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
@@ -910,22 +953,47 @@ public class FrigateApiClient {
     }
 
     /**
-     * Fetches daily review counts (alerts + detections) via {@code /api/review/summary}.
-     * Used alongside {@link #fetchEventsSummary(Callback)} so days with retained review
-     * segments still appear even when /api/events records have already been pruned.
+     * Fetches daily review counts (alerts + detections) via {@code /api/review/summary}
+     * (cached in memory for 5 minutes to avoid repeated full-table SQLite scans on Frigate).
      */
     public void fetchReviewSummary(Callback<List<DaySummary>> callback) {
         if (isShutdown || executor.isShutdown()) return;
+        final String baseUrl = config.getFrigateUrl();
+        final String tzId = TimeZone.getDefault().getID();
+        final String cacheKey = baseUrl + "|" + tzId;
+        synchronized (summaryCacheLock) {
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (cachedReviewSummary != null
+                    && cacheKey.equals(cachedReviewSummaryKey)
+                    && (nowMs - cachedReviewSummaryAtMs) < SUMMARY_CACHE_TTL_MS) {
+                callback.onSuccess(new ArrayList<>(cachedReviewSummary));
+                return;
+            }
+        }
         try {
             executor.execute(() -> {
                 if (isShutdown) return;
                 try {
-                    String tzId = TimeZone.getDefault().getID();
-                    String url = config.getFrigateUrl() + "/api/review/summary?timezone="
-                            + URLEncoder.encode(tzId, "UTF-8");
-                    String response = executeGet(url);
+                    List<DaySummary> parsed;
+                    synchronized (summaryCacheLock) {
+                        long nowMs = android.os.SystemClock.elapsedRealtime();
+                        if (cachedReviewSummary != null
+                                && cacheKey.equals(cachedReviewSummaryKey)
+                                && (nowMs - cachedReviewSummaryAtMs) < SUMMARY_CACHE_TTL_MS) {
+                            parsed = new ArrayList<>(cachedReviewSummary);
+                        } else {
+                            String url = baseUrl + "/api/review/summary?timezone="
+                                    + URLEncoder.encode(tzId, "UTF-8");
+                            String response = executeGet(url);
+                            if (isShutdown) return;
+                            parsed = FrigateJsonParser.parseReviewSummary(response);
+                            cachedReviewSummary = new ArrayList<>(parsed);
+                            cachedReviewSummaryKey = cacheKey;
+                            cachedReviewSummaryAtMs = android.os.SystemClock.elapsedRealtime();
+                        }
+                    }
                     if (isShutdown) return;
-                    callback.onSuccess(FrigateJsonParser.parseReviewSummary(response));
+                    callback.onSuccess(parsed);
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
