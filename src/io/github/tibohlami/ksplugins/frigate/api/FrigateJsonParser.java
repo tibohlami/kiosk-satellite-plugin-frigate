@@ -327,4 +327,17 @@ final class FrigateJsonParser {
         }
         return out;
     }
+
+    static List<String> parsePreviewFrames(String response) throws Exception {
+        JSONArray array = new JSONArray(response);
+        List<String> out = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) {
+            String name = array.optString(i, "").trim();
+            if (!name.isEmpty() && name.startsWith("preview_")
+                    && !name.contains("/") && !name.contains("\\") && !name.contains("..")) {
+                out.add(name);
+            }
+        }
+        return out;
+    }
 }

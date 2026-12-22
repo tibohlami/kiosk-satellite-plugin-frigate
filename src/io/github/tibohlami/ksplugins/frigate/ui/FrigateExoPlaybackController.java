@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.ClippingMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
@@ -284,21 +285,18 @@ public class FrigateExoPlaybackController {
                         .setReadTimeoutMs(15000)
                         .setAllowCrossProtocolRedirects(true);
             }
-            MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(hlsUrl);
-            if (clipStartMs > 0L || clipEndMs != C.TIME_END_OF_SOURCE) {
-                itemBuilder.setClippingConfiguration(
-                        new MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(Math.max(0L, clipStartMs))
-                                .setEndPositionMs(clipEndMs)
-                                .build());
-            }
-            MediaItem mediaItem = itemBuilder.build();
+            MediaItem mediaItem = new MediaItem.Builder().setUri(hlsUrl).build();
             MediaSource mediaSource = (hlsUrl != null && hlsUrl.contains(".m3u8"))
                     ? new HlsMediaSource.Factory(httpFactory)
                             .setAllowChunklessPreparation(true)
                             .createMediaSource(mediaItem)
                     : new ProgressiveMediaSource.Factory(httpFactory)
                             .createMediaSource(mediaItem);
+            if (clipStartMs > 0L || clipEndMs != C.TIME_END_OF_SOURCE) {
+                long startUs = Math.max(0L, clipStartMs) * 1000L;
+                long endUs = (clipEndMs == C.TIME_END_OF_SOURCE) ? C.TIME_END_OF_SOURCE : (clipEndMs * 1000L);
+                mediaSource = new ClippingMediaSource(mediaSource, startUs, endUs);
+            }
             DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                     .setBufferDurationsMs(15000, 60000, 500, 1500)
                     .build();

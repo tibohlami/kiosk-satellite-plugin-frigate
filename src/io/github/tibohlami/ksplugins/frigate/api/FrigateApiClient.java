@@ -258,6 +258,36 @@ public class FrigateApiClient {
         return config.getFrigateUrl() + (clean.startsWith("/") ? clean : "/" + clean);
     }
 
+    public String getPreviewFrameThumbnailUrl(String fileName) {
+        if (fileName == null) return null;
+        String clean = fileName.trim();
+        if (clean.isEmpty() || !clean.startsWith("preview_")
+                || clean.contains("/") || clean.contains("\\") || clean.contains("..")) {
+            return null;
+        }
+        return config.getFrigateUrl() + "/api/preview/" + encodePath(clean) + "/thumbnail.webp";
+    }
+
+    public void fetchPreviewFrames(String camera, long afterSeconds, long beforeSeconds, Callback<List<String>> callback) {
+        if (isShutdown || executor.isShutdown() || camera == null || camera.trim().isEmpty()) return;
+        try {
+            executor.execute(() -> {
+                if (isShutdown) return;
+                try {
+                    String url = config.getFrigateUrl() + "/api/preview/" + encodePath(camera.trim())
+                            + "/start/" + afterSeconds + "/end/" + beforeSeconds + "/frames";
+                    String response = executeGet(url);
+                    if (isShutdown) return;
+                    callback.onSuccess(FrigateJsonParser.parsePreviewFrames(response));
+                } catch (Throwable e) {
+                    if (!isShutdown) {
+                        callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ignored) {}
+    }
+
     public void fetchPreviews(String camera, long afterSeconds, long beforeSeconds, Callback<List<PreviewSegment>> callback) {
         if (isShutdown || executor.isShutdown() || camera == null || camera.trim().isEmpty()) return;
         try {
