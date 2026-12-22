@@ -37,6 +37,15 @@ public final class FrigateTheme {
         return color(theme, "surface", Color.parseColor("#0C0E14"));
     }
 
+    public static int groundColor(KsTheme theme) {
+        if (theme != null) {
+            try {
+                return theme.groundColor();
+            } catch (Throwable ignored) {}
+        }
+        return surface(theme);
+    }
+
     public static int surfaceContainer(KsTheme theme) {
         return color(theme, "surfaceContainer", Color.parseColor("#171B26"));
     }

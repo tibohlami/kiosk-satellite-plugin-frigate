@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import me.jxl.kiosk.plugins.KsTheme;
+import me.jxl.kiosk.plugins.KsViewContext;
 import me.jxl.kiosk.plugins.PluginHost;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateEventsRepository;
@@ -59,6 +60,8 @@ public class FrigateEventsBrowserView {
     private final FrigateCalendarModal calendarModal;
     private final FrigateEventsRepository repository;
     private final FrigatePreviewPlayerController previewController;
+    private KsViewContext viewContext;
+    private boolean isNarrowLayout = false;
 
     private FrameLayout rootView;
     private LinearLayout mainContentLayout;
@@ -272,6 +275,25 @@ public class FrigateEventsBrowserView {
         repository.fetchConfiguredLabels();
         repository.fetchDaySummaries();
         return rootView;
+    }
+
+    public void setViewContext(KsViewContext viewContext) {
+        this.viewContext = viewContext;
+        this.isNarrowLayout = viewContext != null && KsViewContext.LAYOUT_NARROW.equals(viewContext.layoutClass());
+        if (timelineRuler != null && viewContext != null) {
+            viewContext.claimTouch(timelineRuler, false, true);
+        }
+    }
+
+    public void onLayoutChanged(KsViewContext viewContext) {
+        this.viewContext = viewContext;
+        boolean narrow = viewContext != null && KsViewContext.LAYOUT_NARROW.equals(viewContext.layoutClass());
+        if (narrow != isNarrowLayout) {
+            isNarrowLayout = narrow;
+            if (!isDestroyed && rootView != null && !displayedEvents.isEmpty()) {
+                renderEventCards(true);
+            }
+        }
     }
 
     public void setCameras(List<FrigateCamera> cameras) {
@@ -688,6 +710,9 @@ public class FrigateEventsBrowserView {
         });
         rulerWrapper.addView(timelineRuler, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (viewContext != null) {
+            viewContext.claimTouch(timelineRuler, false, true);
+        }
 
         panel.addView(rulerWrapper, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
@@ -977,7 +1002,7 @@ public class FrigateEventsBrowserView {
 
         android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
         int approxGridWidth = Math.max(s(360), dm.widthPixels - s(32) - s(106) - s(16));
-        lastGridColumns = Math.max(2, Math.min(4, approxGridWidth / s(205)));
+        lastGridColumns = isNarrowLayout ? 1 : Math.max(2, Math.min(4, approxGridWidth / s(205)));
         lastGridColGap = s(10);
         int cardWidth = Math.max(s(145), (approxGridWidth - (lastGridColGap * (lastGridColumns - 1))) / lastGridColumns);
         lastGridCardHeight = Math.max(s(112), Math.round(cardWidth * 0.68f));

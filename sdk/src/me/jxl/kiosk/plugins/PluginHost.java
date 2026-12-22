@@ -21,6 +21,17 @@ public interface PluginHost {
         default void onClosed(String reason) {}
     }
 
+    /** SDK 1, microphone. Frames from openMicrophone, delivered one at a time on a microphone thread of the plugin's own. */
+    interface MicrophoneListener {
+        /** A new frame. Frames that arrive while this call still runs are skipped. */
+        void onFrame(MicrophoneFrame frame);
+        /**
+         * The microphone closed and no frames follow. reason is "closed", "timeout", "permission", "no_microphone"
+         * or "microphone_failed".
+         */
+        default void onClosed(String reason) {}
+    }
+
     /** SDK 1, host.read, host.control or screensaver.mode. Asynchronous documented KS commands. */
     default void executeCommand(String command, Map<String, Object> arguments, CommandCallback callback) { throw new UnsupportedOperationException("SDK 1 required"); }
     /** SDK 1, host.read. Events arrive through onEvent("ks." + event, payload). */
@@ -66,6 +77,17 @@ public interface PluginHost {
     /** SDK 1, camera. Stop the frames. The listener hears onClosed("closed"). */
     default void closeCamera() { throw new UnsupportedOperationException("Camera access is unavailable"); }
     /**
+     * SDK 1, microphone. Receive 16 kHz mono PCM16 frames from the shared microphone capture, after echo
+     * cancellation, noise suppression and microphone gain. Options: passive (boolean, default false: true listens
+     * only while wake word detection or another feature already holds the microphone open and never opens it on its
+     * own) and timeoutSeconds (0 to 3600, default 0 for no time limit). Frames pause while the satellite is muted,
+     * a web page holds the microphone or Battery Saver pauses background audio, and resume afterwards. Multiple
+     * plugins may listen at once. Call it again to change the options or restart the time.
+     */
+    default void openMicrophone(Map<String, Object> options, MicrophoneListener listener) { throw new UnsupportedOperationException("Microphone access is unavailable"); }
+    /** SDK 1, microphone. Stop the frames. The listener hears onClosed("closed"). */
+    default void closeMicrophone() { throw new UnsupportedOperationException("Microphone access is unavailable"); }
+    /**
      * SDK 1, barcode. Show the KS scanner and answer with the first code it reads as {value, format}. Options: formats,
      * a list from "qr_code", "aztec", "data_matrix", "pdf417", "ean_13", "ean_8", "upc_a", "upc_e", "code_128",
      * "code_39", "code_93", "codabar" and "itf" (default all), facing "default", "front" or "back", timeoutSeconds
@@ -79,6 +101,20 @@ public interface PluginHost {
     default Map<String, Object> shizukuState() { throw new UnsupportedOperationException("Shizuku is unavailable"); }
     /** SDK 1, shizuku. Run an absolute executable with separate arguments after the user grants KS access. */
     default void executeShizuku(String[] command, int timeoutMs, CommandCallback callback) { throw new UnsupportedOperationException("Shizuku is unavailable"); }
+    /** SDK 1, device.owner. Whether KS is the device owner, as {owner: boolean}. Older KS releases throw. */
+    default Map<String, Object> deviceOwnerState() { throw new UnsupportedOperationException("Device owner access is unavailable"); }
+    /**
+     * SDK 1, device.owner. An Android setting's current value, or null when it is unset. namespace is "global",
+     * "secure" or "system". Android may refuse to show some keys and throws SecurityException for them.
+     */
+    default String readDeviceSetting(String namespace, String key) { throw new UnsupportedOperationException("Device owner access is unavailable"); }
+    /**
+     * SDK 1, device.owner. Change an Android setting through KS's device owner admin, with DevicePolicyManager's
+     * setGlobalSetting, setSecureSetting or setSystemSetting (Android 9 and later). Android decides which keys a
+     * device owner may change and throws SecurityException for the rest. Throws IllegalStateException when KS is
+     * not the device owner. Each change is written to the plugin's log.
+     */
+    default void writeDeviceSetting(String namespace, String key, String value) { throw new UnsupportedOperationException("Device owner access is unavailable"); }
     /** SDK 1, screensaver. Register self-contained HTML as a stock screensaver mode. Does not activate it. */
     default void publishScreensaver(String key, String title, String html) { throw new UnsupportedOperationException("Screensavers are unavailable"); }
     /** SDK 1, screensaver. Register an HTML path relative to assets/ with scalar JSON data. Assets load on demand. */
@@ -95,6 +131,13 @@ public interface PluginHost {
      * screensaver. Draw your own hint, such as "Double tap to close". Older KS releases throw.
      */
     default void publishScreensaverView(String key, String title, OverlayFactory factory, boolean touch) { throw new UnsupportedOperationException("Touch screensavers are unavailable"); }
+    /**
+     * SDK 1, screensaver and host.control. As above, but with alarms true an alarm rings on this screensaver instead
+     * of on its own screen, as on Clock with Let alarms take over. It needs touch true. Follow alarm.state and draw
+     * the ringing alarm with its Snooze and Stop (snoozeAlarm, stopAlarm). While it rings only those commands and a
+     * double tap end it, and a double tap moves the alarm to its own screen. Older KS releases throw.
+     */
+    default void publishScreensaverView(String key, String title, OverlayFactory factory, boolean touch, boolean alarms) { throw new UnsupportedOperationException("Alarm screensavers are unavailable"); }
     /** SDK 1, screensaver. Remove a renderer. KS retains the session with a black background. */
     default void removeScreensaver(String key) { throw new UnsupportedOperationException("Screensavers are unavailable"); }
     /**
@@ -110,6 +153,31 @@ public interface PluginHost {
     default void publishSeries(String key, Map<String, Object> chart) { throw new UnsupportedOperationException("Charts are unavailable"); }
     /** Remove this session's chart with the given key. */
     default void removeSeries(String key) { throw new UnsupportedOperationException("Charts are unavailable"); }
+    /**
+     * SDK 1, dashboard.card, dashboard.skin or view. Publishes {@code data} that the plugin's native dashboard cards, skin card
+     * templates and view templates read as {@code data.<key>}, such as the operations of a vector drawing or values to show. Data is maps, lists,
+     * strings, numbers, booleans and null: at most 16 keys and 64 KB in all, and ten changes per second. Publish changes of
+     * state, not frames: a drawing's animation channels run in the app. The data ends with the session.
+     */
+    default void publishCardData(String key, Map<String, Object> data) { throw new UnsupportedOperationException("Dashboard card data is unavailable"); }
+    /** SDK 1, dashboard.card, dashboard.skin or view. Removes the card data published under {@code key}. */
+    default void removeCardData(String key) { throw new UnsupportedOperationException("Dashboard card data is unavailable"); }
+    /**
+     * SDK 1, dashboard.card or view. Publishes a renderer that draws texture blocks: a card or view template's {@code texture} block
+     * naming {@code key} shows a surface the renderer draws into. At most eight renderers.
+     */
+    default void publishCardRenderer(String key, CardRenderer.Factory factory) { throw new UnsupportedOperationException("Texture cards are unavailable"); }
+    /** SDK 1, dashboard.card or view. Removes the renderer published under {@code key}. Its cards show nothing until it is published again. */
+    default void removeCardRenderer(String key) { throw new UnsupportedOperationException("Texture cards are unavailable"); }
+
+    /**
+     * SDK 1, view. Bind a native Android view factory to a view declared under "views" in the plugin manifest
+     * without a "template". Replacing an existing factory rebuilds the view if it is currently on screen.
+     */
+    default void registerView(String key, PluginViewFactory factory) { throw new UnsupportedOperationException("Plugin views are unavailable"); }
+    /** SDK 1, view. Withdraw the native view factory for {@code key}. Unknown keys are ignored. */
+    default void unregisterView(String key) { throw new UnsupportedOperationException("Plugin views are unavailable"); }
+
     /** SDK 1. Publish or update a tile on the Remote Admin Overview Status panel. Level is "on", "warn", "off" or "". */
     default void publishStatusTile(String key, String title, String level, String text) { throw new UnsupportedOperationException("Status tiles are unavailable"); }
     /** Remove this session's status tile with the given key. */
@@ -147,6 +215,13 @@ public interface PluginHost {
     default String assetPath(String name) { throw new UnsupportedOperationException("Plugin assets are unavailable"); }
     /** SDK 1. Open a verified file under the package's assets folder for reading. The caller closes the stream. */
     default java.io.InputStream openAsset(String name) throws java.io.IOException { throw new UnsupportedOperationException("Plugin assets are unavailable"); }
+    /**
+     * SDK 1. Absolute path to a directory of the plugin's own for files it downloads or creates, such as sound packs.
+     * It is created on the first call and survives restarts and updates. KS does not check or sync these files and
+     * settings exports leave them out. The user can clear them on the plugin subpage, which stops the plugin and
+     * starts it again without them. Uninstalling deletes them. Older Kiosk Satellite releases throw.
+     */
+    default String dataDirectory() { throw new UnsupportedOperationException("Plugin storage is unavailable"); }
     /** SDK 1. Display a runtime status in the plugin subpage. */
     default void status(String message, boolean error) { throw new UnsupportedOperationException("SDK 1 required"); }
     /** SDK 1. Persist settings changed by plugin actions or Home Assistant. */

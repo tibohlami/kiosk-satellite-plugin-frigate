@@ -3,6 +3,7 @@ package io.github.tibohlami.ksplugins.frigate.ui;
 
 import android.animation.ObjectAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -17,6 +18,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import me.jxl.kiosk.plugins.KsTheme;
+import me.jxl.kiosk.plugins.KsViewContext;
+import me.jxl.kiosk.plugins.KsViewHeader;
 import me.jxl.kiosk.plugins.PluginHost;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateEventsWsClient;
@@ -38,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Modern, full-screen, opaque dashboard for Frigate Explorer.
@@ -51,9 +55,81 @@ public class FrigateExplorerOverlay {
 
     private static final int RECENT_EVENT_CARD_WIDTH_DP = 180;
     private static final int RECENT_EVENT_CARD_HEIGHT_DP = 135;
+    private static final Pattern CAMERA_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     public interface EventClickListener {
         void onEventClick(FrigateEvent event);
+    }
+
+    /**
+     * Lightweight in-memory state preserved across Plugin View destroy/create cycles
+     * so Compass swipes land on an already-populated screen without a blank reload flash.
+     */
+    public static final class ExplorerCache {
+        private final List<FrigateCamera> cameras = new ArrayList<>();
+        private boolean hasCameras = false;
+        private final List<FrigateEvent> recentEvents = new ArrayList<>();
+        private String recentEventsSeverity = null;
+        private boolean hasEvents = false;
+        private int lastCameraCardHeight = 0;
+        private boolean lastCameraCardHeightNarrow = false;
+
+        public synchronized void setCameras(List<FrigateCamera> list) {
+            cameras.clear();
+            if (list != null) {
+                cameras.addAll(list);
+            }
+            hasCameras = true;
+        }
+
+        public synchronized boolean copyCamerasTo(List<FrigateCamera> target) {
+            if (!hasCameras || cameras.isEmpty()) return false;
+            target.clear();
+            target.addAll(cameras);
+            return true;
+        }
+
+        public synchronized void setRecentEvents(String severity, List<FrigateEvent> list) {
+            recentEvents.clear();
+            if (list != null) {
+                recentEvents.addAll(list);
+            }
+            recentEventsSeverity = severity;
+            hasEvents = true;
+        }
+
+        public synchronized boolean copyRecentEventsTo(String expectedSeverity, List<FrigateEvent> target) {
+            if (!hasEvents || expectedSeverity == null || !expectedSeverity.equals(recentEventsSeverity)) {
+                return false;
+            }
+            target.clear();
+            target.addAll(recentEvents);
+            return true;
+        }
+
+        public synchronized void setLastCameraCardHeight(int height, boolean narrow) {
+            if (height > 0) {
+                lastCameraCardHeight = height;
+                lastCameraCardHeightNarrow = narrow;
+            }
+        }
+
+        public synchronized int getLastCameraCardHeight(boolean narrow) {
+            return (lastCameraCardHeight > 0 && lastCameraCardHeightNarrow == narrow) ? lastCameraCardHeight : 0;
+        }
+
+        public synchronized void resetCardHeight() {
+            lastCameraCardHeight = 0;
+        }
+
+        public synchronized void clear() {
+            cameras.clear();
+            hasCameras = false;
+            recentEvents.clear();
+            recentEventsSeverity = null;
+            hasEvents = false;
+            lastCameraCardHeight = 0;
+        }
     }
 
     private final Context context;
@@ -65,6 +141,12 @@ public class FrigateExplorerOverlay {
     private final EventClickListener eventClickListener;
     private final Handler mainHandler;
     private PlayerStateProvider playerStateProvider;
+    private KsViewContext viewContext;
+    private ExplorerCache sharedCache;
+    private boolean isHostedViewVisible = false;
+    private boolean isNarrowLayout = false;
+    private boolean initialDataLoaded = false;
+    private String lastSentHeaderSignature = null;
 
     public interface PlayerStateProvider {
         boolean isPlayerActive();
@@ -129,14 +211,168 @@ public class FrigateExplorerOverlay {
     public boolean isOverlayVisible() {
         if (isDestroyed || mainPane == null) return false;
         if (playerStateProvider != null && playerStateProvider.isPlayerActive()) return false;
+        if (viewContext != null) {
+            return isHostedViewVisible && mainPane.isShown();
+        }
         if (!mainPane.isShown()) return false;
         if (mainPane.getWindowVisibility() != View.VISIBLE) return false;
         if (!mainPane.hasWindowFocus()) return false;
         return true;
     }
 
+    public void setViewContext(KsViewContext viewContext) {
+        this.viewContext = viewContext;
+        this.isNarrowLayout = viewContext != null && KsViewContext.LAYOUT_NARROW.equals(viewContext.layoutClass());
+    }
+
+    public void setSharedCache(ExplorerCache sharedCache) {
+        this.sharedCache = sharedCache;
+    }
+
     public void setPlayerStateProvider(PlayerStateProvider provider) {
         this.playerStateProvider = provider;
+    }
+
+    public void onViewShow(List<String> args) {
+        if (isDestroyed) return;
+        isHostedViewVisible = true;
+        boolean handledArgs = false;
+        if (args != null && !args.isEmpty()) {
+            String first = args.get(0);
+            if ("events".equalsIgnoreCase(first)) {
+                String camArg = (args.size() > 1 && args.get(1) != null && !args.get(1).trim().isEmpty())
+                        ? args.get(1).trim()
+                        : null;
+                if (camArg != null && (!CAMERA_NAME_PATTERN.matcher(camArg).matches()
+                        || (config != null && !config.isCameraAllowed(camArg)))) {
+                    camArg = null;
+                }
+                openEventsBrowser(camArg);
+                handledArgs = true;
+            } else if ("home".equalsIgnoreCase(first)) {
+                if (isEventsBrowserActive) {
+                    showHomeView();
+                    handledArgs = true;
+                }
+            }
+        }
+        startExplorerWsClient();
+        mainHandler.removeCallbacks(snapshotRefreshTask);
+        mainHandler.removeCallbacks(eventsRefreshTask);
+        mainHandler.postDelayed(snapshotRefreshTask, ADAPTIVE_TICK_MS);
+        mainHandler.postDelayed(eventsRefreshTask, 15000);
+        if (!initialDataLoaded) {
+            initialDataLoaded = true;
+            boolean hadCachedGrid = !cameraPreviewMap.isEmpty();
+            boolean hadCachedEvents = !loadedEvents.isEmpty();
+            loadCameras();
+            loadEvents(hadCachedEvents);
+            if (!isEventsBrowserActive && hadCachedGrid) {
+                refreshAllCameraSnapshots();
+                pollOngoingEvents();
+            }
+        } else if (!isEventsBrowserActive) {
+            refreshAllCameraSnapshots();
+            loadEvents(true);
+            pollOngoingEvents();
+        } else if (!handledArgs && eventsBrowser != null) {
+            eventsBrowser.refresh();
+        }
+        syncHostHeader();
+    }
+
+    public void onViewHide() {
+        isHostedViewVisible = false;
+        mainHandler.removeCallbacks(snapshotRefreshTask);
+        mainHandler.removeCallbacks(eventsRefreshTask);
+        recentPreviewController.detach();
+        if (eventsBrowser != null) {
+            eventsBrowser.detachPreview();
+        }
+        if (explorerWsListener != null) {
+            FrigateEventsWsClient.releaseShared(explorerWsListener);
+            explorerWsListener = null;
+        }
+        explorerWsClient = null;
+    }
+
+    public void onHostTabSelected(String tabId) {
+        if (isDestroyed) return;
+        if ("events".equals(tabId)) {
+            openEventsBrowser();
+        } else if ("home".equals(tabId)) {
+            showHomeView();
+        }
+    }
+
+    public void onHostAction(String actionId) {
+        if (isDestroyed) return;
+        if ("birdseye".equals(actionId)) {
+            if (isBirdseyeEnabled()) {
+                openLivePlayer(BirdseyeInfo.CAMERA_NAME);
+            }
+        } else if ("refresh".equals(actionId)) {
+            loadCameras(true);
+            if (isEventsBrowserActive && eventsBrowser != null) {
+                eventsBrowser.refresh();
+            } else {
+                refreshAllCameraSnapshots();
+                loadEvents(false);
+                pollOngoingEvents();
+            }
+        }
+    }
+
+    public void onHostLayoutChanged(KsViewContext ctx) {
+        if (isDestroyed || ctx == null) return;
+        this.viewContext = ctx;
+        boolean narrow = KsViewContext.LAYOUT_NARROW.equals(ctx.layoutClass());
+        if (narrow != isNarrowLayout) {
+            isNarrowLayout = narrow;
+            if (!isEventsBrowserActive) {
+                renderCamerasGrid();
+            }
+        }
+        if (eventsBrowser != null) {
+            eventsBrowser.onLayoutChanged(ctx);
+        }
+    }
+
+    public void onLanguageChanged() {
+        mainHandler.post(() -> {
+            if (isDestroyed) return;
+            syncHostHeader();
+            renderRecentEvents();
+            renderCamerasGrid();
+            if (eventsBrowser != null) {
+                eventsBrowser.refresh();
+            }
+        });
+    }
+
+    public void syncHostHeader() {
+        if (viewContext == null || isDestroyed) return;
+        String activeTab = isEventsBrowserActive ? "events" : "home";
+        boolean birdseyeEnabled = isBirdseyeEnabled();
+        String homeLabel = tr("tab_home");
+        String eventsLabel = tr("tab_events");
+        String birdseyeLabel = tr("tab_birdseye");
+        String refreshLabel = tr("common_refresh");
+        String signature = activeTab + "|" + birdseyeEnabled + "|" + homeLabel
+                + "|" + eventsLabel + "|" + birdseyeLabel + "|" + refreshLabel;
+        if (signature.equals(lastSentHeaderSignature)) {
+            return;
+        }
+        lastSentHeaderSignature = signature;
+        KsViewHeader header = KsViewHeader.create()
+                .addTab("home", homeLabel, "mdi:home")
+                .addTab("events", eventsLabel, "mdi:calendar-clock")
+                .activeTab(activeTab);
+        if (birdseyeEnabled) {
+            header.addAction("birdseye", birdseyeLabel, "mdi:view-grid", false);
+        }
+        header.addAction("refresh", refreshLabel, "mdi:refresh", false);
+        viewContext.setHeader(header);
     }
 
     public void onResumeFromPlayer() {
@@ -215,12 +451,17 @@ public class FrigateExplorerOverlay {
         // Completely opaque, full screen root layout (no transparency)
         mainPane = new LinearLayout(context);
         mainPane.setOrientation(LinearLayout.VERTICAL);
-        mainPane.setBackgroundColor(FrigateTheme.surface(theme));
+        mainPane.setBackgroundColor(viewContext != null ? FrigateTheme.groundColor(theme) : FrigateTheme.surface(theme));
         int pad = s(16);
-        mainPane.setPadding(pad, pad, pad, pad);
+        int topPad = (viewContext != null) ? s(8) : pad;
+        mainPane.setPadding(pad, topPad, pad, pad);
 
-        // Top Title Bar (branding, refresh, view tabs, status, close)
-        mainPane.addView(buildHeaderBar());
+        // Top Title Bar (overlay mode only; hosted plugin views use Kiosk Satellite's shared header bar)
+        if (viewContext == null) {
+            mainPane.addView(buildHeaderBar());
+        } else {
+            syncHostHeader();
+        }
 
         // Status view (Loading / Errors)
         statusTextView = new TextView(context);
@@ -289,12 +530,35 @@ public class FrigateExplorerOverlay {
         mainPane.addView(homeScrollView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        // Initial Data Loading
-        loadCameras();
-        loadEvents(false);
-        startExplorerWsClient();
-        mainHandler.postDelayed(snapshotRefreshTask, ADAPTIVE_TICK_MS);
-        mainHandler.postDelayed(eventsRefreshTask, 15000);
+        // Pre-populate synchronously from shared in-memory cache so the very first frame after a Compass swipe
+        // already displays cameras, snapshots, and recent events without a blank reload flash.
+        boolean preRenderedEvents = false;
+        boolean preRenderedCameras = false;
+        if (sharedCache != null) {
+            if (sharedCache.copyCamerasTo(discoveredCameras)) {
+                camerasLoadedOnce = true;
+                preRenderedCameras = true;
+            }
+            if (shouldShowLatestEvents() && sharedCache.copyRecentEventsTo(latestEventsSeverity(), loadedEvents)) {
+                preRenderedEvents = true;
+            }
+        }
+        if (preRenderedEvents) {
+            renderRecentEvents();
+        }
+        if (preRenderedCameras || shouldShowBirdseyeGridCard()) {
+            renderCamerasGrid(viewContext == null);
+        }
+
+        // Initial Data Loading (in hosted view mode, deferred until onViewShow so hidden Compass arms stay idle)
+        if (viewContext == null) {
+            initialDataLoaded = true;
+            loadCameras();
+            loadEvents(preRenderedEvents);
+            startExplorerWsClient();
+            mainHandler.postDelayed(snapshotRefreshTask, ADAPTIVE_TICK_MS);
+            mainHandler.postDelayed(eventsRefreshTask, 15000);
+        }
 
         return mainPane;
     }
@@ -363,6 +627,9 @@ public class FrigateExplorerOverlay {
         if (eventsBrowser == null) {
             eventsBrowser = new FrigateEventsBrowserView(
                     context, theme, apiClient, config, imageLoader, eventClickListener);
+            if (viewContext != null) {
+                eventsBrowser.setViewContext(viewContext);
+            }
             eventsBrowserRoot = eventsBrowser.buildView();
             eventsBrowser.setCameras(discoveredCameras);
             mainPane.addView(eventsBrowserRoot, new LinearLayout.LayoutParams(
@@ -389,7 +656,7 @@ public class FrigateExplorerOverlay {
 
     private void applyTheme() {
         if (mainPane != null) {
-            mainPane.setBackgroundColor(FrigateTheme.surface(theme));
+            mainPane.setBackgroundColor(viewContext != null ? FrigateTheme.groundColor(theme) : FrigateTheme.surface(theme));
         }
         if (headerTitleView != null) {
             headerTitleView.setTextColor(FrigateTheme.onSurface(theme));
@@ -474,6 +741,7 @@ public class FrigateExplorerOverlay {
         styleHeaderTab(homeTabBtn, !isEventsBrowserActive);
         styleHeaderTab(eventsTabBtn, isEventsBrowserActive);
         styleHeaderTab(birdseyeTabBtn, false);
+        syncHostHeader();
     }
 
     private boolean isBirdseyeEnabled() {
@@ -488,6 +756,7 @@ public class FrigateExplorerOverlay {
         if (birdseyeTabBtn != null) {
             birdseyeTabBtn.setVisibility(isBirdseyeEnabled() ? View.VISIBLE : View.GONE);
         }
+        syncHostHeader();
     }
 
     private void styleHeaderTab(LinearLayout tab, boolean active) {
@@ -644,7 +913,9 @@ public class FrigateExplorerOverlay {
             if (isEventsBrowserActive && eventsBrowser != null) {
                 eventsBrowser.refresh();
             } else {
+                refreshAllCameraSnapshots();
                 loadEvents(false);
+                pollOngoingEvents();
             }
         });
         header.addView(refreshBtn);
@@ -736,11 +1007,21 @@ public class FrigateExplorerOverlay {
                 mainHandler.post(() -> {
                     if (isDestroyed) return;
                     camerasLoadedOnce = true;
+                    boolean changed = haveCamerasChanged(discoveredCameras, cameras);
                     discoveredCameras.clear();
                     if (cameras != null) {
                         discoveredCameras.addAll(cameras);
                     }
-                    renderCamerasGrid();
+                    if (sharedCache != null) {
+                        sharedCache.setCameras(discoveredCameras);
+                    }
+                    boolean gridAlreadyRendered = !cameraPreviewMap.isEmpty()
+                            || (birdseyeCardRendered && shouldShowBirdseyeGridCard());
+                    if (changed || !gridAlreadyRendered) {
+                        renderCamerasGrid(true);
+                    } else if (camerasSectionTitle != null) {
+                        camerasSectionTitle.setText(tr("section_cameras_count", discoveredCameras.size()));
+                    }
                     if (eventsBrowser != null) {
                         eventsBrowser.setCameras(discoveredCameras);
                     }
@@ -932,6 +1213,9 @@ public class FrigateExplorerOverlay {
                         return;
                     }
                     statusTextView.setVisibility(View.GONE);
+                    if (sharedCache != null) {
+                        sharedCache.setRecentEvents(severity, events);
+                    }
                     if (haveEventsChanged(loadedEvents, events)) {
                         loadedEvents.clear();
                         if (events != null) {
@@ -1184,10 +1468,27 @@ public class FrigateExplorerOverlay {
         }
     }
 
+    private boolean haveCamerasChanged(List<FrigateCamera> current, List<FrigateCamera> next) {
+        if (next == null) return !current.isEmpty();
+        if (current.size() != next.size()) return true;
+        for (int i = 0; i < current.size(); i++) {
+            FrigateCamera a = current.get(i);
+            FrigateCamera b = next.get(i);
+            if (!String.valueOf(a.getName()).equals(String.valueOf(b.getName()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Renders the grid of cameras with latest snapshots, sized so at least 2 rows fit without scrolling.
      */
     private void renderCamerasGrid() {
+        renderCamerasGrid(true);
+    }
+
+    private void renderCamerasGrid(boolean fetchSnapshotsNow) {
         camerasGridContainer.removeAllViews();
         cameraPreviewMap.clear();
         cameraHighlightMap.clear();
@@ -1210,11 +1511,14 @@ public class FrigateExplorerOverlay {
             return;
         }
 
-        int columns = 2; // 2 cameras per row for landscape screens
+        int columns = isNarrowLayout ? 1 : 2; // 1 column on narrow portrait screens, 2 on landscape/roomy screens
         int rowGap = s(12);
         int availGridHeight = getMeasuredAvailableCameraGridHeight();
         int cardHeight = computeTargetCameraCardHeight(availGridHeight);
         currentCameraCardHeight = cardHeight;
+        if (availGridHeight > 0 && sharedCache != null) {
+            sharedCache.setLastCameraCardHeight(cardHeight, isNarrowLayout);
+        }
 
         LinearLayout currentRow = null;
 
@@ -1233,10 +1537,10 @@ public class FrigateExplorerOverlay {
 
             View cameraCard;
             if (showBirdseyeCard && i == 0) {
-                cameraCard = buildBirdseyeGridCard(cardHeight);
+                cameraCard = buildBirdseyeGridCard(cardHeight, fetchSnapshotsNow);
             } else {
                 FrigateCamera camera = discoveredCameras.get(showBirdseyeCard ? (i - 1) : i);
-                cameraCard = buildCameraCard(camera, cardHeight);
+                cameraCard = buildCameraCard(camera, cardHeight, fetchSnapshotsNow);
             }
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
                     0, cardHeight, 1.0f);
@@ -1276,17 +1580,24 @@ public class FrigateExplorerOverlay {
     }
 
     private int computeTargetCameraCardHeight(int availGridHeight) {
-        int columns = 2;
+        int columns = isNarrowLayout ? 1 : 2;
         android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
         int gridWidth = (camerasGridContainer != null && camerasGridContainer.getWidth() > 0)
                 ? camerasGridContainer.getWidth()
                 : (dm.widthPixels - s(32));
-        int colWidth = Math.max(s(220), (gridWidth - s(16)) / columns);
+        int colGap = columns > 1 ? s(16) : 0;
+        int colWidth = Math.max(s(220), (gridWidth - colGap) / columns);
         int ideal16x9Height = Math.round(colWidth * 9f / 16f);
 
         int rowGap = s(12);
         int usableGridHeight = availGridHeight;
         if (usableGridHeight <= 0) {
+            if (sharedCache != null) {
+                int cachedHeight = sharedCache.getLastCameraCardHeight(isNarrowLayout);
+                if (cachedHeight > 0) {
+                    return cachedHeight;
+                }
+            }
             int estChrome = s(32) + s(54) + s(38) + s(157) + s(36);
             usableGridHeight = Math.max(s(240), dm.heightPixels - estChrome);
         }
@@ -1319,6 +1630,9 @@ public class FrigateExplorerOverlay {
             return;
         }
         currentCameraCardHeight = newHeight;
+        if (sharedCache != null) {
+            sharedCache.setLastCameraCardHeight(newHeight, isNarrowLayout);
+        }
         for (int r = 0; r < camerasGridContainer.getChildCount(); r++) {
             View rowView = camerasGridContainer.getChildAt(r);
             if (!(rowView instanceof LinearLayout)) continue;
@@ -1335,7 +1649,15 @@ public class FrigateExplorerOverlay {
         camerasGridContainer.requestLayout();
     }
 
-    private View buildCameraCard(FrigateCamera camera, int cardHeight) {
+    private void applyCachedSnapshotIfAvailable(String cameraName, ImageView view) {
+        if (cameraName == null || view == null || apiClient == null) return;
+        Bitmap cached = AsyncImageLoader.getLastKnownSnapshot(apiClient.getLatestWebpUrl(cameraName));
+        if (cached != null && !cached.isRecycled()) {
+            view.setImageBitmap(cached);
+        }
+    }
+
+    private View buildCameraCard(FrigateCamera camera, int cardHeight, boolean fetchSnapshotsNow) {
         FrameLayout card = new FrameLayout(context);
         card.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, cardHeight));
@@ -1356,7 +1678,10 @@ public class FrigateExplorerOverlay {
         card.addView(camPreview, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         cameraPreviewMap.put(camera.getName(), camPreview);
-        loadCameraWebpSnapshot(camera.getName(), camPreview, System.currentTimeMillis());
+        applyCachedSnapshotIfAvailable(camera.getName(), camPreview);
+        if (fetchSnapshotsNow) {
+            loadCameraWebpSnapshot(camera.getName(), camPreview, System.currentTimeMillis());
+        }
 
         // 2. Highlight border overlay (3dp outline matching Frigate's LivePlayer.tsx)
         View highlightBorder = new View(context);
@@ -1506,7 +1831,7 @@ public class FrigateExplorerOverlay {
         return tr("birdseye_mode_objects");
     }
 
-    private View buildBirdseyeGridCard(int cardHeight) {
+    private View buildBirdseyeGridCard(int cardHeight, boolean fetchSnapshotsNow) {
         FrameLayout card = new FrameLayout(context);
         card.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, cardHeight));
@@ -1538,7 +1863,10 @@ public class FrigateExplorerOverlay {
             card.addView(camPreview, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             cameraPreviewMap.put(BirdseyeInfo.CAMERA_NAME, camPreview);
-            loadCameraWebpSnapshot(BirdseyeInfo.CAMERA_NAME, camPreview, System.currentTimeMillis());
+            applyCachedSnapshotIfAvailable(BirdseyeInfo.CAMERA_NAME, camPreview);
+            if (fetchSnapshotsNow) {
+                loadCameraWebpSnapshot(BirdseyeInfo.CAMERA_NAME, camPreview, System.currentTimeMillis());
+            }
         } else {
             // Clean Birdseye placeholder when restream is disabled (no /api/birdseye/latest.webp available)
             LinearLayout placeholder = new LinearLayout(context);

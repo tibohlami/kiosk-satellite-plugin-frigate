@@ -8,7 +8,7 @@ Native Frigate NVR camera viewer with live streams, events & reviews browser, cl
 
 ## Features
 
-- **Native Android UI**: Designed for Kiosk Satellite with configurable UI scaling for wall-mounted tablets.
+- **Native Android UI & Full-Screen Plugin Views**: Designed for Kiosk Satellite with native Compass navigation, Quick Controls tiles, Users & Roles visibility, and configurable UI scaling for wall-mounted tablets.
 - **Cameras & Real-Time Live View**:
   - Camera grid with adaptive live snapshots (faster refresh during motion/detections) and one-tap live player launch.
   - Real-time live video/audio playback.
@@ -61,7 +61,7 @@ Or search for `Frigate NVR Explorer` in **Settings > Plugin Manager > Browse plu
 3. Review the plugin and choose **Trust and install**.
 
 ### Requirements
-- **Kiosk Satellite** `2026.10.40` or newer (Android SDK 24+).
+- **Kiosk Satellite** `2026.12.29` or newer (Android SDK 24+).
 - **Frigate NVR** reachable over your local network (`port 5000` unauthenticated, or `port 8971` authenticated with HTTPS/login or Bearer JWT).
 
 ---
@@ -124,6 +124,14 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 | **Play audio in overlay** | `pipEnableAudio` | `false` | Keep the overlay muted by default when disabled. |
 | **Cameras filter** | `pipCameras` | `[]` | Only trigger for selected cameras (empty = all cameras). |
 | **Object labels filter** | `pipObjects` | `[]` | Only trigger for selected tracked object labels (empty = all objects). |
+
+---
+
+## Plugin Views (Compass & Quick Controls)
+
+Starting with Kiosk Satellite `2026.12.29`, the plugin registers a native full-screen view that can be placed on any Compass direction, opened from Quick Controls, restricted per kiosk user role, or opened via a `ks://view/` deep-link:
+
+- **Frigate NVR** (`ks://view/kiosk-satellite-frigate/explorer`): Standard view hosted inside Kiosk Satellite's shared header bar with **Home** and **Events** tabs, plus **Birdseye** (when enabled in Frigate) and **Refresh** header actions. Supports optional deep-link arguments (e.g. `ks://view/kiosk-satellite-frigate/explorer/events` or `ks://view/kiosk-satellite-frigate/explorer/events/<camera>`).
 
 ---
 

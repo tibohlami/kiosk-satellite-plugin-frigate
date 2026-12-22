@@ -3,6 +3,7 @@
     <string name="app_name">Frigate Explorer</string>
 
     <string name="common_close">Close</string>
+    <string name="common_refresh">Refresh</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_ok">OK</string>
     <string name="common_today">Today</string>

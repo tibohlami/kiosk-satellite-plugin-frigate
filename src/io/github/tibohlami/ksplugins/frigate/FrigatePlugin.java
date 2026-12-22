@@ -13,9 +13,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import me.jxl.kiosk.plugins.KioskPlugin;
 import me.jxl.kiosk.plugins.KsTheme;
+import me.jxl.kiosk.plugins.KsViewContext;
 import me.jxl.kiosk.plugins.OverlayFactory;
 import me.jxl.kiosk.plugins.OverlaySpec;
 import me.jxl.kiosk.plugins.PluginHost;
+import me.jxl.kiosk.plugins.PluginViewFactory;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateApiClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateEventsWsClient;
 import io.github.tibohlami.ksplugins.frigate.api.FrigateUrlAutoDetector;
@@ -54,6 +56,7 @@ public final class FrigatePlugin implements KioskPlugin {
 
     public static final String OVERLAY_EXPLORER = "frigate_explorer";
     public static final String OVERLAY_PLAYER = "frigate_player";
+    public static final String VIEW_EXPLORER = "explorer";
     private static final String ENTITY_CAMERA_SELECT = "active_camera";
     private static final String ENTITY_CAMERA_SELECT_NAME = "Active Camera";
     private static final String ENTITY_PIP_CAMERA_SELECT = "active_pip_camera";
@@ -79,7 +82,10 @@ public final class FrigatePlugin implements KioskPlugin {
     private AsyncImageLoader imageLoader;
     private boolean isExplorerOpen = false;
     private boolean isPlayerOpen = false;
+    private boolean isExplorerViewVisible = false;
     private FrigateExplorerOverlay activeExplorerOverlay = null;
+    private FrigateExplorerOverlay activeExplorerView = null;
+    private final FrigateExplorerOverlay.ExplorerCache explorerCache = new FrigateExplorerOverlay.ExplorerCache();
     private FrigatePlayerOverlay activePlayerOverlay = null;
     private FrigatePipManager pipManager = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -130,6 +136,7 @@ public final class FrigatePlugin implements KioskPlugin {
         });
         this.pipManager.onConfigurationChanged();
         publishPipModeSelectState();
+        registerPluginViews();
         this.apiClient.ensureAuthenticatedAsync(() -> {
             refreshCameraSelectAsync();
             refreshPipObjectChoicesAsync();
@@ -217,13 +224,21 @@ public final class FrigatePlugin implements KioskPlugin {
                 imageLoader.setConfig(config);
                 imageLoader.setAuthToken(config.getAuthToken());
             }
-            if (includedCamerasChanged && !lastAllDiscoveredCameras.isEmpty()) {
-                lastDiscoveredCameras = filterAllowedCameras(lastAllDiscoveredCameras);
-                updateCameraSelectOptions(lastDiscoveredCameras);
+            if (includedCamerasChanged) {
+                explorerCache.clear();
+                if (!lastAllDiscoveredCameras.isEmpty()) {
+                    lastDiscoveredCameras = filterAllowedCameras(lastAllDiscoveredCameras);
+                    explorerCache.setCameras(lastDiscoveredCameras);
+                    updateCameraSelectOptions(lastDiscoveredCameras);
+                }
+            }
+            if (uiScaleChanged) {
+                explorerCache.resetCardHeight();
             }
             if (apiClient != null) {
                 if (!prevUrl.equals(config.getFrigateUrl())) {
                     apiClient.resetCachedBirdseyeInfo();
+                    explorerCache.clear();
                 }
                 apiClient.ensureAuthenticatedAsync(() -> {
                     refreshCameraSelectAsync();
@@ -247,21 +262,40 @@ public final class FrigatePlugin implements KioskPlugin {
             if (isPlayerOpen && lastPlayerEvent != null) {
                 showPlayerModal(lastPlayerEvent);
             }
+            if (languageChanged && activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                final FrigateExplorerOverlay expView = activeExplorerView;
+                runOnMainThread(expView::onLanguageChanged);
+            }
         } else {
-            if (includedCamerasChanged && isExplorerOpen
-                    && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
-                final FrigateExplorerOverlay exp = activeExplorerOverlay;
-                runOnMainThread(exp::onIncludedCamerasSettingChanged);
-            } else {
-                if (latestEventsChanged && isExplorerOpen
-                        && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
+            if (includedCamerasChanged) {
+                if (isExplorerOpen && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
                     final FrigateExplorerOverlay exp = activeExplorerOverlay;
-                    runOnMainThread(exp::onLatestEventsSettingsChanged);
+                    runOnMainThread(exp::onIncludedCamerasSettingChanged);
                 }
-                if (birdseyeGridChanged && isExplorerOpen
-                        && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
-                    final FrigateExplorerOverlay exp = activeExplorerOverlay;
-                    runOnMainThread(exp::onBirdseyeGridSettingChanged);
+                if (activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                    final FrigateExplorerOverlay expView = activeExplorerView;
+                    runOnMainThread(expView::onIncludedCamerasSettingChanged);
+                }
+            } else {
+                if (latestEventsChanged) {
+                    if (isExplorerOpen && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
+                        final FrigateExplorerOverlay exp = activeExplorerOverlay;
+                        runOnMainThread(exp::onLatestEventsSettingsChanged);
+                    }
+                    if (activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                        final FrigateExplorerOverlay expView = activeExplorerView;
+                        runOnMainThread(expView::onLatestEventsSettingsChanged);
+                    }
+                }
+                if (birdseyeGridChanged) {
+                    if (isExplorerOpen && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
+                        final FrigateExplorerOverlay exp = activeExplorerOverlay;
+                        runOnMainThread(exp::onBirdseyeGridSettingChanged);
+                    }
+                    if (activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                        final FrigateExplorerOverlay expView = activeExplorerView;
+                        runOnMainThread(expView::onBirdseyeGridSettingChanged);
+                    }
                 }
             }
             if (pillChanged && isPlayerOpen && lastPlayerEvent != null) {
@@ -586,6 +620,7 @@ public final class FrigatePlugin implements KioskPlugin {
                     lastAllDiscoveredCameras = (cameras != null) ? new ArrayList<>(cameras) : Collections.emptyList();
                     publishAllCameraSettingChoices(lastAllDiscoveredCameras);
                     lastDiscoveredCameras = filterAllowedCameras(lastAllDiscoveredCameras);
+                    explorerCache.setCameras(lastDiscoveredCameras);
                     updateCameraSelectOptions(lastDiscoveredCameras);
                 }
             }
@@ -834,7 +869,7 @@ public final class FrigatePlugin implements KioskPlugin {
 
     private void updatePipSuppression() {
         if (pipManager != null) {
-            pipManager.setSuppressed(isExplorerOpen || isPlayerOpen);
+            pipManager.setSuppressed(isExplorerOpen || isPlayerOpen || isExplorerViewVisible);
         }
     }
 
@@ -948,6 +983,9 @@ public final class FrigatePlugin implements KioskPlugin {
             try {
                 host.hideOverlay(OVERLAY_EXPLORER);
             } catch (Throwable ignored) {}
+            try {
+                host.unregisterView(VIEW_EXPLORER);
+            } catch (Throwable ignored) {}
         }
         if (apiClient != null) {
             apiClient.shutdown();
@@ -968,7 +1006,10 @@ public final class FrigatePlugin implements KioskPlugin {
         this.config = null;
         this.isExplorerOpen = false;
         this.isPlayerOpen = false;
+        this.isExplorerViewVisible = false;
         this.activeExplorerOverlay = null;
+        this.activeExplorerView = null;
+        this.explorerCache.clear();
         this.activePlayerOverlay = null;
         this.explorerOverlayGeneration = 0L;
         this.playerOverlayGeneration = 0L;
@@ -1033,6 +1074,7 @@ public final class FrigatePlugin implements KioskPlugin {
                         () -> hideExplorerModal(),
                         event -> onEventSelected(event)
                 );
+                overlay.setSharedCache(explorerCache);
                 overlay.setPlayerStateProvider(() -> isPlayerOpen);
                 activeExplorerOverlay = overlay;
                 View root = overlay.buildView();
@@ -1139,6 +1181,9 @@ public final class FrigatePlugin implements KioskPlugin {
                 if (activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
                     activeExplorerOverlay.onResumeFromPlayer();
                 }
+                if (isExplorerViewVisible && activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                    activeExplorerView.onResumeFromPlayer();
+                }
             }
         });
     }
@@ -1155,6 +1200,7 @@ public final class FrigatePlugin implements KioskPlugin {
         final FrigatePlayerOverlay deadPlayer = activePlayerOverlay;
         activePlayerOverlay = null;
         final FrigateExplorerOverlay explorer = activeExplorerOverlay;
+        final FrigateExplorerOverlay explorerView = isExplorerViewVisible ? activeExplorerView : null;
         runOnMainThread(() -> {
             if (deadPlayer != null) {
                 deadPlayer.onDestroy();
@@ -1162,7 +1208,113 @@ public final class FrigatePlugin implements KioskPlugin {
             if (explorer != null && !explorer.isDestroyed()) {
                 explorer.onResumeFromPlayer();
             }
+            if (explorerView != null && !explorerView.isDestroyed()) {
+                explorerView.onResumeFromPlayer();
+            }
         });
+    }
+
+    private void registerPluginViews() {
+        if (host == null) return;
+        try {
+            host.registerView(VIEW_EXPLORER, new PluginViewFactory() {
+                @Override
+                public View create(Context context, KsTheme theme, KsViewContext viewContext) {
+                    FrigateExplorerOverlay overlay = new FrigateExplorerOverlay(
+                            context,
+                            theme,
+                            apiClient,
+                            config,
+                            imageLoader,
+                            viewContext::close,
+                            event -> onEventSelected(event)
+                    );
+                    overlay.setViewContext(viewContext);
+                    overlay.setSharedCache(explorerCache);
+                    overlay.setPlayerStateProvider(() -> isPlayerOpen);
+                    synchronized (FrigatePlugin.this) {
+                        activeExplorerView = overlay;
+                    }
+                    View root = overlay.buildView();
+                    root.setTag(overlay);
+                    return root;
+                }
+
+                @Override
+                public void onThemeChanged(View view, KsTheme theme) {
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onThemeChanged(theme);
+                    }
+                }
+
+                @Override
+                public void onLayoutChanged(View view, KsViewContext viewContext) {
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onHostLayoutChanged(viewContext);
+                    }
+                }
+
+                @Override
+                public void onTabSelected(View view, String tabId) {
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onHostTabSelected(tabId);
+                    }
+                }
+
+                @Override
+                public void onAction(View view, String actionId) {
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onHostAction(actionId);
+                    }
+                }
+
+                @Override
+                public void onShow(View view, List<String> args) {
+                    synchronized (FrigatePlugin.this) {
+                        isExplorerViewVisible = true;
+                        updatePipSuppression();
+                    }
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onViewShow(args);
+                    }
+                }
+
+                @Override
+                public void onHide(View view) {
+                    synchronized (FrigatePlugin.this) {
+                        isExplorerViewVisible = false;
+                        updatePipSuppression();
+                    }
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        ((FrigateExplorerOverlay) tag).onViewHide();
+                    }
+                }
+
+                @Override
+                public void onDestroy(View view) {
+                    Object tag = (view != null) ? view.getTag() : null;
+                    if (tag instanceof FrigateExplorerOverlay) {
+                        FrigateExplorerOverlay deadView = (FrigateExplorerOverlay) tag;
+                        synchronized (FrigatePlugin.this) {
+                            if (activeExplorerView == deadView) {
+                                activeExplorerView = null;
+                                isExplorerViewVisible = false;
+                                updatePipSuppression();
+                            }
+                        }
+                        deadView.onDestroy();
+                    }
+                }
+            });
+        } catch (UnsupportedOperationException | LinkageError ignored) {
+            // Host does not support full-screen plugin views
+        }
     }
 
     private void runOnMainThread(Runnable r) {
