@@ -83,6 +83,8 @@ public final class FrigatePlugin implements KioskPlugin {
     private boolean isExplorerOpen = false;
     private boolean isPlayerOpen = false;
     private boolean isExplorerViewVisible = false;
+    private volatile boolean isScreensaverActive = false;
+    private boolean receivedScreensaverEvent = false;
     private FrigateExplorerOverlay activeExplorerOverlay = null;
     private FrigateExplorerOverlay activeExplorerView = null;
     private final FrigateExplorerOverlay.ExplorerCache explorerCache = new FrigateExplorerOverlay.ExplorerCache();
@@ -137,6 +139,7 @@ public final class FrigatePlugin implements KioskPlugin {
         this.pipManager.onConfigurationChanged();
         publishPipModeSelectState();
         registerPluginViews();
+        subscribeScreensaverState();
         this.apiClient.ensureAuthenticatedAsync(() -> {
             refreshCameraSelectAsync();
             refreshPipObjectChoicesAsync();
@@ -197,6 +200,7 @@ public final class FrigatePlugin implements KioskPlugin {
         if (settings == null) return;
         boolean uiScaleChanged = false;
         boolean pillChanged = false;
+        boolean allowScreensaverChanged = false;
         boolean latestEventsChanged = false;
         boolean birdseyeGridChanged = false;
         boolean includedCamerasChanged = false;
@@ -205,6 +209,7 @@ public final class FrigatePlugin implements KioskPlugin {
             String prevUrl = config.getFrigateUrl();
             float prevScale = config.getUiScale();
             boolean prevPill = config.isShowStreamModePill();
+            boolean prevAllowScreensaver = config.isAllowScreensaverOverPlayer();
             boolean prevShowLatestEvents = config.isShowLatestEvents();
             String prevLatestEventsSeverity = config.getLatestEventsSeverity();
             boolean prevShowBirdseyeInGrid = config.isShowBirdseyeInGrid();
@@ -215,6 +220,7 @@ public final class FrigatePlugin implements KioskPlugin {
             config.updateFrom(settings);
             uiScaleChanged = Math.abs(config.getUiScale() - prevScale) > 0.001f;
             pillChanged = (config.isShowStreamModePill() != prevPill);
+            allowScreensaverChanged = (config.isAllowScreensaverOverPlayer() != prevAllowScreensaver);
             latestEventsChanged = (config.isShowLatestEvents() != prevShowLatestEvents)
                     || !config.getLatestEventsSeverity().equals(prevLatestEventsSeverity);
             birdseyeGridChanged = (config.isShowBirdseyeInGrid() != prevShowBirdseyeInGrid);
@@ -298,7 +304,10 @@ public final class FrigatePlugin implements KioskPlugin {
                     }
                 }
             }
-            if (pillChanged && isPlayerOpen && lastPlayerEvent != null) {
+            if (allowScreensaverChanged) {
+                updatePipSuppression();
+            }
+            if ((pillChanged || allowScreensaverChanged) && isPlayerOpen && lastPlayerEvent != null) {
                 showPlayerModal(lastPlayerEvent);
             }
         }
@@ -562,6 +571,9 @@ public final class FrigatePlugin implements KioskPlugin {
                             FrigateI18n.tr(null, config, "plugin_explorer_opened"));
                 }
             }
+        } else if ("ks.screensaver.state".equals(event) && payload != null) {
+            receivedScreensaverEvent = true;
+            onScreensaverStateChanged(Boolean.TRUE.equals(payload.get("active")));
         } else if ("settings.cancel".equals(event) && payload != null) {
             Object runObj = payload.get("run");
             if (runObj instanceof String) {
@@ -869,7 +881,10 @@ public final class FrigatePlugin implements KioskPlugin {
 
     private void updatePipSuppression() {
         if (pipManager != null) {
-            pipManager.setSuppressed(isExplorerOpen || isPlayerOpen || isExplorerViewVisible);
+            boolean playerUnderScreensaver = config != null && config.isAllowScreensaverOverPlayer();
+            boolean playerVisible = isPlayerOpen && (!isScreensaverActive || !playerUnderScreensaver);
+            boolean explorerVisible = (isExplorerOpen || isExplorerViewVisible) && !isScreensaverActive;
+            pipManager.setSuppressed(explorerVisible || playerVisible);
         }
     }
 
@@ -986,6 +1001,9 @@ public final class FrigatePlugin implements KioskPlugin {
             try {
                 host.unregisterView(VIEW_EXPLORER);
             } catch (Throwable ignored) {}
+            try {
+                host.unsubscribe("screensaver.state");
+            } catch (Throwable ignored) {}
         }
         if (apiClient != null) {
             apiClient.shutdown();
@@ -1007,6 +1025,8 @@ public final class FrigatePlugin implements KioskPlugin {
         this.isExplorerOpen = false;
         this.isPlayerOpen = false;
         this.isExplorerViewVisible = false;
+        this.isScreensaverActive = false;
+        this.receivedScreensaverEvent = false;
         this.activeExplorerOverlay = null;
         this.activeExplorerView = null;
         this.explorerCache.clear();
@@ -1075,7 +1095,7 @@ public final class FrigatePlugin implements KioskPlugin {
                         event -> onEventSelected(event)
                 );
                 overlay.setSharedCache(explorerCache);
-                overlay.setPlayerStateProvider(() -> isPlayerOpen);
+                overlay.setPlayerStateProvider(() -> isPlayerOpen || isScreensaverActive);
                 activeExplorerOverlay = overlay;
                 View root = overlay.buildView();
                 root.setTag(overlay);
@@ -1134,15 +1154,16 @@ public final class FrigatePlugin implements KioskPlugin {
             publishCurrentCameraSelectState();
         }
 
+        final boolean allowScreensaver = config != null && config.isAllowScreensaverOverPlayer();
         OverlaySpec spec = OverlaySpec.fullScreen()
-                .layer(OverlaySpec.LAYER_TOP)
+                .layer(allowScreensaver ? OverlaySpec.LAYER_VIEWS : OverlaySpec.LAYER_TOP)
                 .touchable(true);
 
         host.showOverlay(OVERLAY_PLAYER, spec, new OverlayFactory() {
             @Override
             public View create(Context context, KsTheme theme) {
                 isPlayerOpen = true;
-        updatePipSuppression();
+                updatePipSuppression();
                 FrigatePlayerOverlay player = new FrigatePlayerOverlay(
                         context,
                         theme,
@@ -1152,6 +1173,9 @@ public final class FrigatePlugin implements KioskPlugin {
                         event,
                         () -> hidePlayerModal()
                 );
+                if (allowScreensaver && isScreensaverActive) {
+                    player.setInitiallyHiddenByScreensaver(true);
+                }
                 activePlayerOverlay = player;
                 View root = player.buildView();
                 root.setTag(player);
@@ -1214,6 +1238,51 @@ public final class FrigatePlugin implements KioskPlugin {
         });
     }
 
+    private void subscribeScreensaverState() {
+        final PluginHost activeHost = this.host;
+        if (activeHost == null) return;
+        try {
+            activeHost.subscribe("screensaver.state");
+            activeHost.executeCommand("isScreensaverActive", Collections.emptyMap(), (ok, data, error) -> {
+                if (ok) {
+                    synchronized (FrigatePlugin.this) {
+                        if (!receivedScreensaverEvent) {
+                            onScreensaverStateChanged(Boolean.TRUE.equals(data));
+                        }
+                    }
+                }
+            });
+        } catch (UnsupportedOperationException | LinkageError | IllegalStateException | SecurityException ignored) {
+            // Host does not expose host.read screensaver events
+        }
+    }
+
+    private synchronized void onScreensaverStateChanged(boolean active) {
+        if (this.isScreensaverActive == active) return;
+        this.isScreensaverActive = active;
+        updatePipSuppression();
+        boolean playerUnderScreensaver = config != null && config.isAllowScreensaverOverPlayer();
+        if (playerUnderScreensaver && isPlayerOpen
+                && activePlayerOverlay != null && !activePlayerOverlay.isDestroyed()) {
+            final FrigatePlayerOverlay player = activePlayerOverlay;
+            if (active) {
+                runOnMainThread(player::onHiddenByScreensaver);
+            } else {
+                runOnMainThread(player::onShownAfterScreensaver);
+            }
+        }
+        if (!active && !isPlayerOpen) {
+            if (isExplorerOpen && activeExplorerOverlay != null && !activeExplorerOverlay.isDestroyed()) {
+                final FrigateExplorerOverlay explorer = activeExplorerOverlay;
+                runOnMainThread(explorer::onResumeFromPlayer);
+            }
+            if (isExplorerViewVisible && activeExplorerView != null && !activeExplorerView.isDestroyed()) {
+                final FrigateExplorerOverlay explorerView = activeExplorerView;
+                runOnMainThread(explorerView::onResumeFromPlayer);
+            }
+        }
+    }
+
     private void registerPluginViews() {
         if (host == null) return;
         try {
@@ -1231,7 +1300,7 @@ public final class FrigatePlugin implements KioskPlugin {
                     );
                     overlay.setViewContext(viewContext);
                     overlay.setSharedCache(explorerCache);
-                    overlay.setPlayerStateProvider(() -> isPlayerOpen);
+                    overlay.setPlayerStateProvider(() -> isPlayerOpen || isScreensaverActive);
                     synchronized (FrigatePlugin.this) {
                         activeExplorerView = overlay;
                     }

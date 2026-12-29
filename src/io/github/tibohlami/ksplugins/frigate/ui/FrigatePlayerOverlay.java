@@ -151,6 +151,10 @@ public class FrigatePlayerOverlay {
     private volatile boolean isLiveMseActive = false;
     private volatile boolean isLivePaused = false;
     private volatile boolean isMuted = false;
+    private boolean pausedByScreensaver = false;
+    private boolean wasPlayingBeforeScreensaver = false;
+    private boolean initiallyHiddenByScreensaver = false;
+    private boolean playbackInitialized = false;
     private volatile int streamSessionId = 0;
 
     private int eventTotalDurationMs = 0;
@@ -832,6 +836,64 @@ public class FrigatePlayerOverlay {
         return sp * scale;
     }
 
+    public void setInitiallyHiddenByScreensaver(boolean hidden) {
+        this.initiallyHiddenByScreensaver = hidden;
+    }
+
+    public void onHiddenByScreensaver() {
+        progressHandler.post(() -> {
+            if (isClosed || pausedByScreensaver) return;
+            pausedByScreensaver = true;
+            wasPlayingBeforeScreensaver = isPlaying;
+            progressHandler.removeCallbacks(hideOverlayControlsRunnable);
+            stopProgressUpdater();
+            hideLiveFpsBadge();
+            if (isLiveStreamMode) {
+                stopAllLiveStreams();
+            } else if (isExoPlayback && exoController.hasPlayer()) {
+                exoController.setPlayWhenReady(false);
+            } else if (isHlsPlayback && webStreamController.hasWebView()) {
+                webStreamController.pauseVod();
+            } else if (videoView != null && videoView.isPlaying()) {
+                videoView.pause();
+            }
+        });
+    }
+
+    public void onShownAfterScreensaver() {
+        progressHandler.post(() -> {
+            if (isClosed || !pausedByScreensaver) return;
+            pausedByScreensaver = false;
+            if (!playbackInitialized) {
+                if (isLiveStreamMode) {
+                    if (!isLivePaused) {
+                        startLiveStream();
+                    }
+                } else {
+                    loadVideo();
+                }
+                return;
+            }
+            if (isLiveStreamMode) {
+                if (!isLivePaused) {
+                    startLiveStream();
+                }
+            } else if (wasPlayingBeforeScreensaver) {
+                if (isExoPlayback && exoController.hasPlayer()) {
+                    exoController.setPlayWhenReady(true);
+                    startProgressUpdater();
+                } else if (isHlsPlayback && webStreamController.hasWebView()) {
+                    webStreamController.playVod();
+                } else if (videoView != null) {
+                    videoView.start();
+                    startProgressUpdater();
+                } else {
+                    loadVideo();
+                }
+            }
+        });
+    }
+
     public View buildView() {
         // Semi-transparent dim background covering full screen
         FrameLayout root = new FrameLayout(context);
@@ -887,10 +949,15 @@ public class FrigatePlayerOverlay {
             timelineController.loadTimelineRecordings();
         }
 
-        // Start playback in appropriate mode
-        if (isLiveStreamMode) {
+        // Start playback in appropriate mode (defer if mounted hidden under an active screensaver)
+        if (initiallyHiddenByScreensaver) {
+            pausedByScreensaver = true;
+            wasPlayingBeforeScreensaver = true;
+        } else if (isLiveStreamMode) {
+            playbackInitialized = true;
             startLiveStream();
         } else {
+            playbackInitialized = true;
             loadVideo();
         }
 
@@ -2641,6 +2708,7 @@ public class FrigatePlayerOverlay {
     // --- Real-Time Live Stream (go2rtc MSE with Audio -> MJPEG Fallback) ---
 
     private void startLiveStream() {
+        playbackInitialized = true;
         final int sessionId = ++streamSessionId;
         stopMjpegConnectionOnly();
         stopProgressUpdater();
@@ -3175,6 +3243,7 @@ public class FrigatePlayerOverlay {
 
     private void loadVideo() {
         if (videoView == null) return;
+        playbackInitialized = true;
         final int sessionId = ++streamSessionId;
         stopMjpegConnectionOnly();
         stopProgressUpdater();
@@ -3530,7 +3599,7 @@ public class FrigatePlayerOverlay {
     }
 
     public boolean isOverlayVisible() {
-        if (isClosed || rootLayout == null) return false;
+        if (isClosed || pausedByScreensaver || rootLayout == null) return false;
         if (!rootLayout.isShown()) return false;
         if (rootLayout.getWindowVisibility() != View.VISIBLE) return false;
         if (!rootLayout.hasWindowFocus()) return false;

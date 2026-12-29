@@ -34,6 +34,7 @@ public class FrigateConfig {
     public static final String KEY_BBOX_TIME_OFFSET_SEC = "bboxTimeOffsetSec";
     public static final String KEY_ALLOW_INSECURE_SSL = "allowInsecureSsl";
     public static final String KEY_MUTE_AUDIO_BY_DEFAULT = "muteAudioByDefault";
+    public static final String KEY_ALLOW_SCREENSAVER_OVER_PLAYER = "allowScreensaverOverPlayer";
     public static final String KEY_DEBUG_LOGGING = "debugLogging";
     public static final String KEY_LANGUAGE = "language";
     public static final String KEY_INCLUDED_CAMERAS = "includedCameras";
@@ -58,6 +59,7 @@ public class FrigateConfig {
     public static final double DEFAULT_BBOX_TIME_OFFSET_SEC = 1.0;
     public static final boolean DEFAULT_ALLOW_INSECURE_SSL = false;
     public static final boolean DEFAULT_MUTE_AUDIO_BY_DEFAULT = false;
+    public static final boolean DEFAULT_ALLOW_SCREENSAVER_OVER_PLAYER = false;
     public static final boolean DEFAULT_DEBUG_LOGGING = false;
     public static final String DEFAULT_LANGUAGE = "auto";
 
@@ -219,6 +221,10 @@ public class FrigateConfig {
 
     public synchronized boolean isMuteAudioByDefault() {
         return getBooleanSetting(KEY_MUTE_AUDIO_BY_DEFAULT, DEFAULT_MUTE_AUDIO_BY_DEFAULT);
+    }
+
+    public synchronized boolean isAllowScreensaverOverPlayer() {
+        return getBooleanSetting(KEY_ALLOW_SCREENSAVER_OVER_PLAYER, DEFAULT_ALLOW_SCREENSAVER_OVER_PLAYER);
     }
 
     public synchronized boolean isAllowInsecureSsl() {

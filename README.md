@@ -112,6 +112,7 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 | **Show object bounding boxes by default** | `showObjectBoxesByDefault` | `false` | Enables object detection bounding boxes automatically in event and history playback. |
 | **Object box time offset (s)** | `bboxTimeOffsetSec` | `1.0` | Time shift in seconds (`-5.0` to `+5.0`, step `0.25`) to align bounding boxes with recorded video (typically `+1.0` to `+2.5` s depending on camera GOP and stream latency). |
 | **Mute audio by default** | `muteAudioByDefault` | `false` | Starts live streams and recorded clips muted when opening the player. |
+| **Allow screensaver over fullscreen player** | `allowScreensaverOverPlayer` | `false` | Lets Kiosk Satellite's screensaver appear above the fullscreen camera and Birdseye player, pausing live playback while the screensaver is active. |
 
 ### Activity Detection Overlay (PiP)
 | Setting | Key | Default | Description |
