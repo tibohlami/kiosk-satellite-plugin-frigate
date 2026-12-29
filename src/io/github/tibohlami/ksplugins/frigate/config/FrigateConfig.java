@@ -46,6 +46,7 @@ public class FrigateConfig {
     public static final String KEY_PIP_SIZE = "pipSizePct";
     public static final String KEY_PIP_AUTO_HIDE_SEC = "pipAutoHideSec";
     public static final String KEY_PIP_ENABLE_AUDIO = "pipEnableAudio";
+    public static final String KEY_PIP_WAKE_SCREEN = "pipWakeScreen";
 
     public static final String DEFAULT_FRIGATE_URL = "http://frigate.local:5000";
     public static final int DEFAULT_MAX_EVENTS = 25;
@@ -337,6 +338,10 @@ public class FrigateConfig {
 
     public synchronized boolean isPipEnableAudio() {
         return getBooleanSetting(KEY_PIP_ENABLE_AUDIO, false);
+    }
+
+    public synchronized boolean isPipWakeScreen() {
+        return getBooleanSetting(KEY_PIP_WAKE_SCREEN, false);
     }
 
     private String getStringSetting(String key, String defaultValue) {

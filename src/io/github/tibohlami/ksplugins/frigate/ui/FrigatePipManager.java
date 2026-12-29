@@ -502,6 +502,9 @@ public class FrigatePipManager {
                                        String layer,
                                        boolean enableAudio) {
         if (host == null) return;
+        if (currentPipCamera == null && config.isPipWakeScreen()) {
+            wakeScreen();
+        }
         currentPipCamera = summary.camera;
         lastOverlaySignature = specSig;
         final long gen = ++pipGeneration;
@@ -582,6 +585,17 @@ public class FrigatePipManager {
         });
 
         resetAutoHideTimer();
+    }
+
+    private void wakeScreen() {
+        try {
+            // Unlike screenOn, stopScreensaver also clears a black screensaver on a panel that is still powered.
+            host.executeCommand("stopScreensaver", Collections.<String, Object>emptyMap(), (ok, data, error) -> {
+                if (!ok) host.log("Frigate: Could not wake the screen: " + error);
+            });
+        } catch (Exception e) {
+            host.log("Frigate: Could not wake the screen: " + e.getMessage());
+        }
     }
 
     private void resetAutoHideTimer() {

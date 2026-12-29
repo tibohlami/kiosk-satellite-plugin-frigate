@@ -16,6 +16,7 @@
     "view",
     "entities",
     "host.read",
+    "host.control",
     "ha"
   ],
   "views": [
@@ -293,6 +294,14 @@
       "title": "Play audio in overlay",
       "default": false,
       "description": "Keep overlay muted by default when disabled."
+    },
+    {
+      "key": "pipWakeScreen",
+      "group": "Activity Detection Overlay (PiP)",
+      "type": "boolean",
+      "title": "Wake screen for overlay",
+      "default": false,
+      "description": "Turn the screen on and dismiss the screensaver when the overlay appears."
     },
     {
       "key": "pipCameras",
