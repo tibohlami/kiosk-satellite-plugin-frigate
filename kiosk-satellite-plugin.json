@@ -256,7 +256,7 @@
       "key": "pipPosition",
       "group": "Activity Detection Overlay (PiP)",
       "type": "select",
-      "title": "Overlay position",
+      "title": "PiP Overlay position",
       "default": "Bottom right",
       "options": [
         "Top left",
@@ -269,7 +269,7 @@
       "key": "pipSizePct",
       "group": "Activity Detection Overlay (PiP)",
       "type": "select",
-      "title": "Overlay size",
+      "title": "PiP Overlay size",
       "default": "Medium (35%)",
       "options": [
         "Small (25%)",
@@ -291,7 +291,7 @@
       "key": "pipEnableAudio",
       "group": "Activity Detection Overlay (PiP)",
       "type": "boolean",
-      "title": "Play audio in overlay",
+      "title": "Play audio in PiP overlay",
       "default": false,
       "description": "Keep overlay muted by default when disabled."
     },
@@ -299,7 +299,7 @@
       "key": "pipWakeScreen",
       "group": "Activity Detection Overlay (PiP)",
       "type": "boolean",
-      "title": "Wake screen for overlay",
+      "title": "Wake screen on PiP overlay event",
       "default": false,
       "description": "Turn the screen on and dismiss the screensaver when the overlay appears."
     },

@@ -119,11 +119,11 @@ Open **Settings > Plugin Manager > Frigate NVR Explorer > Settings** in Kiosk Sa
 | :--- | :--- | :--- | :--- |
 | **Display activity overlay** | `pipDisplayMode` | `Disabled` | Show the floating live camera overlay (`Disabled`, `Dashboard only`, or `Dashboard & screensaver`). |
 | **Event severity** | `pipSeverity` | `Alerts & detections` | Filter by `Alerts only` or `Alerts & detections`. |
-| **Overlay position** | `pipPosition` | `Bottom right` | Screen corner anchor (`Top left`, `Top right`, `Bottom left`, `Bottom right`). |
-| **Overlay size** | `pipSizePct` | `Medium (35%)` | Width as a percentage of the screen (`Small (25%)`, `Medium (35%)`, `Large (45%)`). |
+| **PiP Overlay position** | `pipPosition` | `Bottom right` | Screen corner anchor (`Top left`, `Top right`, `Bottom left`, `Bottom right`). |
+| **PiP Overlay size** | `pipSizePct` | `Medium (35%)` | Width as a percentage of the screen (`Small (25%)`, `Medium (35%)`, `Large (45%)`). |
 | **Auto-hide timeout (seconds)** | `pipAutoHideSec` | `30` | Automatically hide after this many seconds (`0` = hide only when the event ends). |
-| **Play audio in overlay** | `pipEnableAudio` | `false` | Keep the overlay muted by default when disabled. |
-| **Wake screen for overlay** | `pipWakeScreen` | `false` | Turn the screen on and dismiss the screensaver when the overlay appears. The usual idle timeout starts the screensaver again. |
+| **Play audio in PiP overlay** | `pipEnableAudio` | `false` | Keep the overlay muted by default when disabled. |
+| **Wake screen on PiP overlay event** | `pipWakeScreen` | `false` | Turn the screen on and dismiss the screensaver when the overlay appears. The usual idle timeout starts the screensaver again. |
 | **Cameras filter** | `pipCameras` | `[]` | Only trigger for selected cameras (empty = all cameras). |
 | **Object labels filter** | `pipObjects` | `[]` | Only trigger for selected tracked object labels (empty = all objects). |
 
