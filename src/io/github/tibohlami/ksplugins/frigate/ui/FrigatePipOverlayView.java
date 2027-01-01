@@ -39,6 +39,7 @@ public class FrigatePipOverlayView {
 
     private final Context context;
     private KsTheme theme;
+    private final FrigateApiClient apiClient;
     private final FrigateConfig config;
     private final String cameraName;
     private final Listener listener;
@@ -49,6 +50,7 @@ public class FrigatePipOverlayView {
 
     private FrameLayout rootCard;
     private FrameLayout closeBtn;
+    private TextView nameText;
     private WebView webView;
     private ImageView mjpegView;
     private View borderOverlay;
@@ -68,6 +70,7 @@ public class FrigatePipOverlayView {
                                  Listener listener) {
         this.context = context;
         this.theme = theme;
+        this.apiClient = apiClient;
         this.config = config;
         this.cameraName = cameraName;
         this.listener = listener;
@@ -239,14 +242,31 @@ public class FrigatePipOverlayView {
         ciLp.rightMargin = s(5);
         nameBadge.addView(camIcon, ciLp);
 
-        TextView nameText = new TextView(context);
-        nameText.setText(cameraName);
+        nameText = new TextView(context);
+        nameText.setText(resolveDisplayCameraName());
         nameText.setTextColor(Color.WHITE);
         nameText.setTextSize(sp(11));
         nameText.setTypeface(FrigateTheme.typeface(theme, 600));
         nameText.setIncludeFontPadding(false);
         nameText.setSingleLine(true);
+        nameText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nameBadge.addView(nameText);
+
+        if (apiClient != null && !apiClient.hasCachedCameraFriendlyNames()) {
+            apiClient.fetchCameraFriendlyNames(new FrigateApiClient.Callback<java.util.Map<String, String>>() {
+                @Override
+                public void onSuccess(java.util.Map<String, String> result) {
+                    mainHandler.post(() -> {
+                        if (!destroyed && nameText != null) {
+                            nameText.setText(resolveDisplayCameraName());
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(Exception error) {}
+            });
+        }
 
         FrameLayout.LayoutParams nbLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -358,6 +378,12 @@ public class FrigatePipOverlayView {
         if (mjpegView != null) {
             mjpegView.setImageDrawable(null);
         }
+    }
+
+    private String resolveDisplayCameraName() {
+        return apiClient != null
+                ? apiClient.getCameraFriendlyName(cameraName)
+                : io.github.tibohlami.ksplugins.frigate.model.FrigateCamera.formatName(cameraName);
     }
 
     private void startLiveStream() {

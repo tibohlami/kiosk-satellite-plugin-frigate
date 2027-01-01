@@ -16,8 +16,10 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -116,6 +118,10 @@ final class FrigateJsonParser {
     }
 
     static List<FrigateCamera> parseCamerasFromStats(String response) throws Exception {
+        return parseCamerasFromStats(response, null);
+    }
+
+    static List<FrigateCamera> parseCamerasFromStats(String response, Map<String, String> friendlyNames) throws Exception {
         JSONObject stats = new JSONObject(response);
         JSONObject camerasJson = stats.optJSONObject("cameras");
         List<FrigateCamera> cameras = new ArrayList<>();
@@ -129,10 +135,37 @@ final class FrigateJsonParser {
                 JSONObject camData = camerasJson.optJSONObject(camName);
                 double camFps = camData != null ? camData.optDouble("camera_fps", 0.0) : 0.0;
                 double detFps = camData != null ? camData.optDouble("detection_fps", 0.0) : 0.0;
-                cameras.add(new FrigateCamera(camName, null, camFps, detFps, true));
+                String friendlyName = friendlyNames != null ? friendlyNames.get(camName) : null;
+                cameras.add(new FrigateCamera(camName, friendlyName, camFps, detFps, true));
             }
         }
         return cameras;
+    }
+
+    static Map<String, String> parseCameraFriendlyNamesFromConfig(String response) throws Exception {
+        if (response == null || response.trim().isEmpty()) {
+            return Collections.emptyMap();
+        }
+        JSONObject cfg = new JSONObject(response);
+        JSONObject camerasObj = cfg.optJSONObject("cameras");
+        if (camerasObj == null) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> friendlyNames = new LinkedHashMap<>();
+        Iterator<String> keys = camerasObj.keys();
+        while (keys.hasNext()) {
+            String camName = keys.next();
+            if (FrigateApiClient.isVirtualReplayCamera(camName)) continue;
+            JSONObject camCfg = camerasObj.optJSONObject(camName);
+            if (camCfg == null || camCfg.isNull("friendly_name")) continue;
+            Object rawFriendly = camCfg.opt("friendly_name");
+            if (!(rawFriendly instanceof String)) continue;
+            String friendly = ((String) rawFriendly).trim();
+            if (!friendly.isEmpty()) {
+                friendlyNames.put(camName, friendly);
+            }
+        }
+        return friendlyNames;
     }
 
     static List<String> parseTrackedLabelsFromConfig(String response) throws Exception {

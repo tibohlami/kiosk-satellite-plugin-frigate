@@ -53,6 +53,7 @@ public class FrigateEventsBrowserView {
 
     private final Context context;
     private KsTheme theme;
+    private final FrigateApiClient apiClient;
     private final FrigateConfig config;
     private final AsyncImageLoader imageLoader;
     private final FrigateExplorerOverlay.EventClickListener eventClickListener;
@@ -92,6 +93,7 @@ public class FrigateEventsBrowserView {
     private final Map<String, View> cardViewMap = new LinkedHashMap<>();
     private final Map<String, View> cardHighlightMap = new LinkedHashMap<>();
     private final Map<String, String> cardSeverityMap = new HashMap<>();
+    private final List<TextView> eventCameraViews = new ArrayList<>();
     private final Map<ImageView, String> pendingThumbnails = new LinkedHashMap<>();
     private ViewTreeObserver.OnScrollChangedListener scrollThumbListener;
 
@@ -143,6 +145,7 @@ public class FrigateEventsBrowserView {
                                     FrigateExplorerOverlay.EventClickListener eventClickListener) {
         this.context = context;
         this.theme = theme;
+        this.apiClient = apiClient;
         this.config = config;
         this.imageLoader = imageLoader;
         this.eventClickListener = eventClickListener;
@@ -309,8 +312,31 @@ public class FrigateEventsBrowserView {
         boolean selectionPruned = selectedCameras.retainAll(validNames);
         if (rootView != null) {
             rebuildFilterChips();
+            refreshEventCameraLabels();
             if (selectionPruned && rootView.getVisibility() == View.VISIBLE) {
                 reloadFromTop();
+            }
+        }
+    }
+
+    private String resolveCameraFriendlyName(String rawCamera) {
+        if (rawCamera == null || rawCamera.trim().isEmpty()) return "";
+        String trimmed = rawCamera.trim();
+        for (FrigateCamera cam : availableCameras) {
+            if (cam != null && cam.getName() != null && cam.getName().equalsIgnoreCase(trimmed)) {
+                return cam.getFriendlyName();
+            }
+        }
+        return apiClient != null
+                ? apiClient.getCameraFriendlyName(trimmed)
+                : FrigateCamera.formatName(trimmed);
+    }
+
+    private void refreshEventCameraLabels() {
+        for (TextView tv : eventCameraViews) {
+            Object tag = tv.getTag();
+            if (tag instanceof String) {
+                tv.setText(resolveCameraFriendlyName((String) tag));
             }
         }
     }
@@ -366,6 +392,7 @@ public class FrigateEventsBrowserView {
         mainHandler.removeCallbacksAndMessages(null);
         cardViewMap.clear();
         cardHighlightMap.clear();
+        eventCameraViews.clear();
     }
 
     public void onThemeChanged(KsTheme newTheme) {
@@ -483,7 +510,7 @@ public class FrigateEventsBrowserView {
         addFilterGroupTitle(typeCameraFilterRow, tr("browser_filter_camera"));
         for (FrigateCamera cam : availableCameras) {
             final String camName = cam.getName();
-            addFilterChip(typeCameraFilterRow, FrigateCamera.formatName(camName), null, 0,
+            addFilterChip(typeCameraFilterRow, cam.getFriendlyName(), null, 0,
                     selectedCameras.contains(camName), "#2563EB", v -> toggleCamera(camName));
         }
 
@@ -816,6 +843,7 @@ public class FrigateEventsBrowserView {
         displayedEvents.clear();
         cardViewMap.clear();
         cardHighlightMap.clear();
+        eventCameraViews.clear();
         cardSeverityMap.clear();
 
         if (timelineRuler != null) {
@@ -991,6 +1019,7 @@ public class FrigateEventsBrowserView {
         cardViewMap.clear();
         cardHighlightMap.clear();
         cardSeverityMap.clear();
+        eventCameraViews.clear();
         pendingThumbnails.clear();
         loadMoreBtn = null;
         lastRenderedDayKey = null;
@@ -1228,7 +1257,9 @@ public class FrigateEventsBrowserView {
         bottomBar.addView(timeView);
 
         TextView camView = new TextView(context);
-        camView.setText(FrigateCamera.formatName(event.getCamera()));
+        camView.setText(resolveCameraFriendlyName(event.getCamera()));
+        camView.setTag(event.getCamera());
+        eventCameraViews.add(camView);
         camView.setTextSize(sp(11));
         camView.setTextColor(Color.parseColor("#94A3B8"));
         camView.setTypeface(FrigateTheme.typeface(theme, 500));

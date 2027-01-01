@@ -1086,12 +1086,31 @@ public class FrigatePlayerOverlay {
 
         // Camera Name Badge with Material Camera (or Birdseye) icon
         camBadge = new TextView(context);
+        boolean hasCamera = currentCamera != null && !currentCamera.trim().isEmpty();
         String camName = isBirdseyeMode
                 ? tr("birdseye_title")
-                : ((currentCamera != null && !currentCamera.isEmpty())
-                        ? currentCamera.substring(0, 1).toUpperCase(Locale.ROOT) + currentCamera.substring(1)
+                : (hasCamera
+                        ? (apiClient != null
+                                ? apiClient.getCameraFriendlyName(currentCamera)
+                                : io.github.tibohlami.ksplugins.frigate.model.FrigateCamera.formatName(currentCamera))
                         : tr("common_camera_fallback"));
         camBadge.setText(camName);
+        if (!isBirdseyeMode && hasCamera
+                && apiClient != null && !apiClient.hasCachedCameraFriendlyNames()) {
+            apiClient.fetchCameraFriendlyNames(new FrigateApiClient.Callback<java.util.Map<String, String>>() {
+                @Override
+                public void onSuccess(java.util.Map<String, String> result) {
+                    progressHandler.post(() -> {
+                        if (!isClosed && camBadge != null && currentCamera != null && !currentCamera.trim().isEmpty()) {
+                            camBadge.setText(apiClient.getCameraFriendlyName(currentCamera));
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(Exception error) {}
+            });
+        }
         MaterialIcons.setIconOnTextView(camBadge,
                 isBirdseyeMode ? MaterialIcons.BIRDSEYE : MaterialIcons.CAMERA,
                 FrigateTheme.onSurface(theme), s(18), s(8), theme);
@@ -1104,6 +1123,8 @@ public class FrigatePlayerOverlay {
         camBadge.setTextSize(sp(15));
         camBadge.setTextColor(FrigateTheme.onSurface(theme));
         camBadge.setTypeface(FrigateTheme.typeface(theme, 600));
+        camBadge.setSingleLine(true);
+        camBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);
         camBadge.setIncludeFontPadding(false);
         camBadge.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(camBadge);
