@@ -677,18 +677,19 @@ public final class FrigatePlugin implements KioskPlugin {
 
     private synchronized void publishAllCameraSettingChoices(List<FrigateCamera> allCameras) {
         if (host == null || allCameras == null || allCameras.isEmpty()) return;
-        Set<String> seen = new LinkedHashSet<>();
+        Map<String, String> seen = new LinkedHashMap<>();
         for (FrigateCamera cam : allCameras) {
             if (cam == null || cam.getName() == null) continue;
             String name = cam.getName().trim();
-            if (!name.isEmpty() && !BirdseyeInfo.isBirdseyeCamera(name)) {
-                seen.add(name);
+            if (!name.isEmpty() && !BirdseyeInfo.isBirdseyeCamera(name) && !seen.containsKey(name)) {
+                seen.put(name, truncate(cam.getFriendlyName(), MAX_ENTITY_NAME_LENGTH));
             }
         }
         if (!seen.isEmpty()) {
             try {
-                String[] allArr = seen.toArray(new String[0]);
-                host.setSettingChoices("includedCameras.camera", allArr, allArr);
+                String[] idArr = seen.keySet().toArray(new String[0]);
+                String[] labelArr = seen.values().toArray(new String[0]);
+                host.setSettingChoices("includedCameras.camera", idArr, labelArr);
             } catch (UnsupportedOperationException | LinkageError | IllegalArgumentException | IllegalStateException ignored) {}
         }
     }
@@ -762,19 +763,22 @@ public final class FrigatePlugin implements KioskPlugin {
     private synchronized void publishCameraReadings(List<FrigateCamera> cameras) {
         if (host == null) return;
         List<String> cameraNames = new ArrayList<>();
+        List<String> cameraLabels = new ArrayList<>();
         Set<String> seenNames = new LinkedHashSet<>();
         for (FrigateCamera cam : cameras) {
             if (cam == null || cam.getName() == null) continue;
             String name = cam.getName().trim();
             if (!name.isEmpty() && seenNames.add(name)) {
                 cameraNames.add(name);
+                cameraLabels.add(truncate(cam.getFriendlyName(), MAX_ENTITY_NAME_LENGTH));
             }
         }
 
         if (!cameraNames.isEmpty()) {
             try {
                 String[] camArr = cameraNames.toArray(new String[0]);
-                host.setSettingChoices("pipCameras.camera", camArr, camArr);
+                String[] labelArr = cameraLabels.toArray(new String[0]);
+                host.setSettingChoices("pipCameras.camera", camArr, labelArr);
             } catch (UnsupportedOperationException | LinkageError | IllegalArgumentException | IllegalStateException ignored) {}
         }
 

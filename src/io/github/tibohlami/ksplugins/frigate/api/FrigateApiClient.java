@@ -39,6 +39,7 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 
@@ -61,12 +62,17 @@ public class FrigateApiClient {
     private final ExecutorService executor;
     private final Object loginLock = new Object();
     private final Object configFetchLock = new Object();
+    private final Object configMetadataLock = new Object();
     private final Object summaryCacheLock = new Object();
     private volatile boolean isShutdown = false;
     private volatile BirdseyeInfo cachedBirdseyeInfo = null;
+    private volatile Map<String, String> cachedCameraFriendlyNames = Collections.emptyMap();
+    private volatile boolean cameraFriendlyNamesLoaded = false;
+    private final AtomicLong configCacheGeneration = new AtomicLong(0L);
     private String cachedConfigJson = null;
     private String cachedConfigUrl = null;
     private long cachedConfigAtMs = 0L;
+    private long cachedConfigGen = -1L;
     private List<DaySummary> cachedEventsSummary = null;
     private String cachedEventsSummaryKey = null;
     private long cachedEventsSummaryAtMs = 0L;
@@ -792,7 +798,15 @@ public class FrigateApiClient {
                 try {
                     String response = executeGet(config.getFrigateUrl() + "/api/stats");
                     if (isShutdown) return;
-                    callback.onSuccess(FrigateJsonParser.parseCamerasFromStats(response));
+                    Map<String, String> friendlyNames = cachedCameraFriendlyNames;
+                    try {
+                        getConfigJson(false);
+                        friendlyNames = cachedCameraFriendlyNames;
+                    } catch (Throwable ignored) {
+                        // Fall back to previously cached friendly names or formatted raw names
+                    }
+                    if (isShutdown) return;
+                    callback.onSuccess(FrigateJsonParser.parseCamerasFromStats(response, friendlyNames));
                 } catch (Throwable e) {
                     if (!isShutdown) {
                         callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
@@ -800,6 +814,67 @@ public class FrigateApiClient {
                 }
             });
         } catch (RejectedExecutionException ignored) {}
+    }
+
+    /**
+     * Returns true once camera friendly names have been loaded from {@code /api/config}.
+     */
+    public boolean hasCachedCameraFriendlyNames() {
+        return cameraFriendlyNamesLoaded;
+    }
+
+    /**
+     * Resolves the friendly display name for a camera from cached {@code /api/config} metadata,
+     * falling back to {@link FrigateCamera#formatName(String)}.
+     */
+    public String getCameraFriendlyName(String cameraName) {
+        if (cameraName == null) return "";
+        String trimmed = cameraName.trim();
+        if (trimmed.isEmpty()) return "";
+        Map<String, String> map = cachedCameraFriendlyNames;
+        if (map != null && !map.isEmpty()) {
+            String exact = map.get(trimmed);
+            if (exact != null && !exact.isEmpty()) {
+                return exact;
+            }
+            for (Map.Entry<String, String> entry : map.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(trimmed)
+                        && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                    return entry.getValue();
+                }
+            }
+        }
+        return FrigateCamera.formatName(trimmed);
+    }
+
+    /**
+     * Fetches camera friendly names from {@code /api/config} (reusing the short TTL cache).
+     */
+    public void fetchCameraFriendlyNames(Callback<Map<String, String>> callback) {
+        if (isShutdown || executor.isShutdown()) return;
+        try {
+            executor.execute(() -> {
+                if (isShutdown) return;
+                try {
+                    getConfigJson(false);
+                    if (isShutdown) return;
+                    if (callback != null) {
+                        callback.onSuccess(cachedCameraFriendlyNames);
+                    }
+                } catch (Throwable e) {
+                    if (!isShutdown && callback != null) {
+                        callback.onError(e instanceof Exception ? (Exception) e : new Exception(e));
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ignored) {}
+    }
+
+    /**
+     * Invalidates the cached {@code /api/config} JSON lock-free so the next config read fetches fresh data.
+     */
+    public void invalidateConfigCache() {
+        configCacheGeneration.incrementAndGet();
     }
 
     /**
@@ -858,11 +933,11 @@ public class FrigateApiClient {
     }
 
     public void resetCachedBirdseyeInfo() {
-        cachedBirdseyeInfo = null;
-        synchronized (configFetchLock) {
-            cachedConfigJson = null;
-            cachedConfigUrl = null;
-            cachedConfigAtMs = 0L;
+        synchronized (configMetadataLock) {
+            configCacheGeneration.incrementAndGet();
+            cachedBirdseyeInfo = null;
+            cachedCameraFriendlyNames = Collections.emptyMap();
+            cameraFriendlyNamesLoaded = false;
         }
         synchronized (summaryCacheLock) {
             cachedEventsSummary = null;
@@ -877,25 +952,51 @@ public class FrigateApiClient {
     private String getConfigJson(boolean forceRefresh) throws Exception {
         final String baseUrl = config.getFrigateUrl();
         synchronized (configFetchLock) {
+            long gen = configCacheGeneration.get();
             long nowMs = android.os.SystemClock.elapsedRealtime();
             if (!forceRefresh
                     && cachedConfigJson != null
+                    && cachedConfigGen == gen
                     && baseUrl.equals(cachedConfigUrl)
                     && (nowMs - cachedConfigAtMs) < CONFIG_CACHE_TTL_MS) {
                 return cachedConfigJson;
             }
             String response = executeGet(baseUrl + "/api/config");
-            cachedConfigJson = response;
-            cachedConfigUrl = baseUrl;
-            cachedConfigAtMs = android.os.SystemClock.elapsedRealtime();
-            cacheBirdseyeFromConfigQuietly(response);
+            synchronized (configMetadataLock) {
+                if (configCacheGeneration.get() == gen && baseUrl.equals(config.getFrigateUrl())) {
+                    cachedConfigJson = response;
+                    cachedConfigUrl = baseUrl;
+                    cachedConfigAtMs = android.os.SystemClock.elapsedRealtime();
+                    cachedConfigGen = gen;
+                    cacheConfigMetadataQuietly(response);
+                }
+            }
             return response;
         }
     }
 
-    private void cacheBirdseyeFromConfigQuietly(String configJson) {
+    void cacheConfigMetadataIfCurrent(long expectedGen, String expectedBaseUrl, String configJson) {
+        synchronized (configMetadataLock) {
+            if (configCacheGeneration.get() == expectedGen
+                    && expectedBaseUrl != null
+                    && expectedBaseUrl.equals(config.getFrigateUrl())) {
+                cacheConfigMetadataQuietly(configJson);
+            }
+        }
+    }
+
+    long getConfigCacheGenerationForTesting() {
+        return configCacheGeneration.get();
+    }
+
+    void cacheConfigMetadataQuietly(String configJson) {
         try {
             cachedBirdseyeInfo = FrigateJsonParser.parseBirdseyeFromConfig(configJson);
+        } catch (Throwable ignored) {}
+        try {
+            Map<String, String> names = FrigateJsonParser.parseCameraFriendlyNamesFromConfig(configJson);
+            cachedCameraFriendlyNames = Collections.unmodifiableMap(names);
+            cameraFriendlyNamesLoaded = true;
         } catch (Throwable ignored) {}
     }
 
@@ -1225,6 +1326,7 @@ public class FrigateApiClient {
      */
     public ConnectionTestResult testConnection() {
         String baseUrl = config.getFrigateUrl();
+        long configGen = configCacheGeneration.get();
         URL parsedBase;
         try {
             parsedBase = new URL(baseUrl);
@@ -1274,7 +1376,7 @@ public class FrigateApiClient {
             FrigateHttpHelper.logApiDebug(host, config, "GET", url.toString(), respBytes);
 
             String configBody = sb.toString();
-            cacheBirdseyeFromConfigQuietly(configBody);
+            cacheConfigMetadataIfCurrent(configGen, baseUrl, configBody);
             JSONObject json = new JSONObject(configBody);
             JSONObject cameras = json.optJSONObject("cameras");
             int cameraCount = cameras != null ? cameras.length() : 0;

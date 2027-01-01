@@ -13,7 +13,8 @@ public class FrigateCamera {
 
     public FrigateCamera(String name, String friendlyName, double cameraFps, double detectionFps, boolean enabled) {
         this.name = name;
-        this.friendlyName = friendlyName != null && !friendlyName.isEmpty() ? friendlyName : formatName(name);
+        String trimmedFriendly = friendlyName != null ? friendlyName.trim() : "";
+        this.friendlyName = !trimmedFriendly.isEmpty() ? trimmedFriendly : formatName(name);
         this.cameraFps = cameraFps;
         this.detectionFps = detectionFps;
         this.enabled = enabled;
@@ -21,9 +22,27 @@ public class FrigateCamera {
 
     public static String formatName(String rawName) {
         if (rawName == null) return "";
-        return rawName.replace('_', ' ')
+        String spaced = rawName.replace('_', ' ')
                 .replace('-', ' ')
                 .trim();
+        if (spaced.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(spaced.length());
+        boolean capitalizeNext = true;
+        for (int i = 0; i < spaced.length(); i++) {
+            char c = spaced.charAt(i);
+            if (Character.isWhitespace(c)) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') {
+                    sb.append(' ');
+                }
+                capitalizeNext = true;
+            } else if (capitalizeNext) {
+                sb.append(Character.toUpperCase(c));
+                capitalizeNext = false;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     public String getName() { return name; }

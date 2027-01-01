@@ -181,6 +181,7 @@ public class FrigateExplorerOverlay {
     private final FrigatePreviewPlayerController recentPreviewController;
     private final Map<String, View> recentHighlightMap = new HashMap<>();
     private final Map<String, String> recentSeverityMap = new HashMap<>();
+    private final List<TextView> recentEventCameraViews = new ArrayList<>();
     private String selectedRecentEventId = null;
     private int currentCameraCardHeight = 0;
     private BirdseyeInfo birdseyeInfo = BirdseyeInfo.DISABLED;
@@ -585,6 +586,7 @@ public class FrigateExplorerOverlay {
         recentPreviewController.release();
         recentHighlightMap.clear();
         recentSeverityMap.clear();
+        recentEventCameraViews.clear();
         if (eventsBrowser != null) {
             eventsBrowser.onDestroy();
         }
@@ -1001,6 +1003,9 @@ public class FrigateExplorerOverlay {
     }
 
     private void loadCameras(boolean forceRefreshConfig) {
+        if (forceRefreshConfig) {
+            apiClient.invalidateConfigCache();
+        }
         apiClient.fetchCameras(new FrigateApiClient.Callback<List<FrigateCamera>>() {
             @Override
             public void onSuccess(List<FrigateCamera> cameras) {
@@ -1022,6 +1027,7 @@ public class FrigateExplorerOverlay {
                     } else if (camerasSectionTitle != null) {
                         camerasSectionTitle.setText(tr("section_cameras_count", discoveredCameras.size()));
                     }
+                    refreshRecentEventCameraLabels();
                     if (eventsBrowser != null) {
                         eventsBrowser.setCameras(discoveredCameras);
                     }
@@ -1033,7 +1039,7 @@ public class FrigateExplorerOverlay {
                 // Silently continue
             }
         });
-        apiClient.fetchBirdseyeInfo(forceRefreshConfig, new FrigateApiClient.Callback<BirdseyeInfo>() {
+        apiClient.fetchBirdseyeInfo(false, new FrigateApiClient.Callback<BirdseyeInfo>() {
             @Override
             public void onSuccess(BirdseyeInfo info) {
                 mainHandler.post(() -> {
@@ -1171,6 +1177,7 @@ public class FrigateExplorerOverlay {
             recentPreviewController.detach();
             recentHighlightMap.clear();
             recentSeverityMap.clear();
+            recentEventCameraViews.clear();
             selectedRecentEventId = null;
             loadedEvents.clear();
             if (recentEventsContainer != null) {
@@ -1270,6 +1277,7 @@ public class FrigateExplorerOverlay {
         recentPreviewController.detach();
         recentHighlightMap.clear();
         recentSeverityMap.clear();
+        recentEventCameraViews.clear();
         selectedRecentEventId = null;
         recentEventsContainer.removeAllViews();
         eventsSectionTitle.setText(tr("section_last_events_count", loadedEvents.size()));
@@ -1381,7 +1389,9 @@ public class FrigateExplorerOverlay {
         bottomBar.addView(timeView);
 
         TextView camView = new TextView(context);
-        camView.setText(FrigateCamera.formatName(event.getCamera()));
+        camView.setText(resolveCameraFriendlyName(event.getCamera()));
+        camView.setTag(event.getCamera());
+        recentEventCameraViews.add(camView);
         camView.setTextSize(sp(11));
         camView.setTextColor(Color.parseColor("#94A3B8"));
         camView.setSingleLine(true);
@@ -1468,13 +1478,35 @@ public class FrigateExplorerOverlay {
         }
     }
 
+    private String resolveCameraFriendlyName(String rawCamera) {
+        if (rawCamera == null || rawCamera.trim().isEmpty()) return "";
+        for (FrigateCamera cam : discoveredCameras) {
+            if (cam != null && cam.getName() != null && cam.getName().equalsIgnoreCase(rawCamera.trim())) {
+                return cam.getFriendlyName();
+            }
+        }
+        return apiClient != null
+                ? apiClient.getCameraFriendlyName(rawCamera)
+                : FrigateCamera.formatName(rawCamera);
+    }
+
+    private void refreshRecentEventCameraLabels() {
+        for (TextView tv : recentEventCameraViews) {
+            Object tag = tv.getTag();
+            if (tag instanceof String) {
+                tv.setText(resolveCameraFriendlyName((String) tag));
+            }
+        }
+    }
+
     private boolean haveCamerasChanged(List<FrigateCamera> current, List<FrigateCamera> next) {
         if (next == null) return !current.isEmpty();
         if (current.size() != next.size()) return true;
         for (int i = 0; i < current.size(); i++) {
             FrigateCamera a = current.get(i);
             FrigateCamera b = next.get(i);
-            if (!String.valueOf(a.getName()).equals(String.valueOf(b.getName()))) {
+            if (!String.valueOf(a.getName()).equals(String.valueOf(b.getName()))
+                    || !String.valueOf(a.getFriendlyName()).equals(String.valueOf(b.getFriendlyName()))) {
                 return true;
             }
         }
@@ -1705,7 +1737,12 @@ public class FrigateExplorerOverlay {
 
         cameraBadgeMap.put(camera.getName(), activityBadgeRow);
 
-        // 4. Camera Name Pill on Bottom-Left with Material Camera icon
+        // 3 & 4. Bottom overlay bar with Camera Name Pill (left) and Action Buttons (right)
+        LinearLayout bottomRow = new LinearLayout(context);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        FrameLayout nameBadgeSlot = new FrameLayout(context);
         LinearLayout nameBadge = new LinearLayout(context);
         nameBadge.setOrientation(LinearLayout.HORIZONTAL);
         nameBadge.setGravity(Gravity.CENTER_VERTICAL);
@@ -1726,6 +1763,8 @@ public class FrigateExplorerOverlay {
         nbText.setTextSize(sp(13));
         nbText.setTextColor(Color.WHITE);
         nbText.setTypeface(FrigateTheme.typeface(theme, 600));
+        nbText.setSingleLine(true);
+        nbText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nbText.setIncludeFontPadding(false);
         nbText.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams nbTextLp = new LinearLayout.LayoutParams(
@@ -1733,13 +1772,15 @@ public class FrigateExplorerOverlay {
         nbTextLp.gravity = Gravity.CENTER_VERTICAL;
         nameBadge.addView(nbText, nbTextLp);
 
-        FrameLayout.LayoutParams nbLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        nbLp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        nbLp.setMargins(margin, 0, 0, margin);
-        card.addView(nameBadge, nbLp);
+        nameBadgeSlot.addView(nameBadge, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.LEFT | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        slotLp.rightMargin = s(8);
+        bottomRow.addView(nameBadgeSlot, slotLp);
 
-        // 3. Action Buttons on Bottom-Right with Material Movie & Play icons
+        // Action Buttons on Bottom-Right with Material Movie & Play icons
         LinearLayout actionsRow = new LinearLayout(context);
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1810,11 +1851,14 @@ public class FrigateExplorerOverlay {
 
         playBtn.setOnClickListener(v -> openLivePlayer(camera.getName()));
 
-        FrameLayout.LayoutParams actLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        actLp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-        actLp.setMargins(0, 0, margin, margin);
-        card.addView(actionsRow, actLp);
+        bottomRow.addView(actionsRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams brLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        brLp.gravity = Gravity.BOTTOM;
+        brLp.setMargins(margin, 0, margin, margin);
+        card.addView(bottomRow, brLp);
 
         card.setOnClickListener(v -> openLivePlayer(camera.getName()));
 
